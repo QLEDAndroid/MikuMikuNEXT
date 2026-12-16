@@ -209,8 +209,8 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 6;
-        phys_settings.mNumPositionSteps = 3;
+        phys_settings.mNumVelocitySteps = 8;
+        phys_settings.mNumPositionSteps = 4;
         phys_settings.mBaumgarte = 0.35f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
