@@ -204,7 +204,14 @@ fn main() -> Result<()> {
             out_dir,
             snapshot_frames,
         } => {
-            run_qa(&model, motion.as_deref(), frames, hz, &out_dir, &snapshot_frames)?;
+            run_qa(
+                &model,
+                motion.as_deref(),
+                frames,
+                hz,
+                &out_dir,
+                &snapshot_frames,
+            )?;
         }
     }
     Ok(())
