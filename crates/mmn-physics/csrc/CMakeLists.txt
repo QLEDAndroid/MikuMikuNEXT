@@ -9,6 +9,10 @@ if (NOT DEFINED JOLT_BUILD_DIR)
     message(FATAL_ERROR "JOLT_BUILD_DIR must be defined")
 endif()
 
+if (NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
 # Configure Jolt Physics for deterministic, MSVC-compatible static linking.
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
@@ -16,6 +20,8 @@ set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
 set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
 set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
 
+set(USE_SSE4_2 ON CACHE BOOL "" FORCE)
+set(USE_AVX2 ON CACHE BOOL "" FORCE)
 set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
@@ -40,6 +46,11 @@ add_library(jolt_bridge STATIC
 )
 
 target_include_directories(jolt_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(jolt_bridge PRIVATE NDEBUG)
+target_compile_options(jolt_bridge PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/O2>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O3>
+)
 target_link_libraries(jolt_bridge PUBLIC Jolt)
 
 install(TARGETS jolt_bridge Jolt

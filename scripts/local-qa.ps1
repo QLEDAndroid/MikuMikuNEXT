@@ -54,7 +54,7 @@ foreach ($m in $models) {
     $outDir = Join-Path "qa_out" ($m.Name -replace '[^a-zA-Z0-9_.-]', '_')
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-    $qaArgs = @("qa", "--model", $m.Path, "--frames", "150", "--hz", "60", "--out-dir", $outDir, "--snapshot-frames", "0,30,90,149", "--overlay")
+    $qaArgs = @("qa", "--model", $m.Path, "--frames", "150", "--hz", "60", "--out-dir", $outDir, "--snapshot-frames", "0,30,90,149", "--width", "960", "--height", "540", "--overlay")
     if ($m.UseMotion -and -not [string]::IsNullOrWhiteSpace($Motion) -and (Test-Path $Motion)) {
         $videoPath = Join-Path $outDir "preview.mp4"
         $qaArgs += @("--motion", $Motion, "--video", $videoPath)

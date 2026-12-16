@@ -38,13 +38,43 @@ pub fn solve_ik_chain(skeleton: &Skeleton, chain: &IkChain, state: &mut Skeleton
     let target_pos = state.world_position(chain.ik_bone);
     let max_step = chain.limit_radians.max(1e-4);
 
+    // Precompute top-down bone paths from each link to `effector_bone` so inner CCD
+    // iterations only update the 2..6 bones along the chain instead of all 400+ bones.
+    let bones = skeleton.bones();
+    let chain_paths: Vec<Option<Vec<usize>>> = chain
+        .links
+        .iter()
+        .map(|link| {
+            if link.bone >= bone_count {
+                return None;
+            }
+            let mut path = Vec::with_capacity(8);
+            let mut cur = Some(chain.effector_bone);
+            let mut steps = 0usize;
+            while let Some(b) = cur {
+                path.push(b);
+                if b == link.bone {
+                    path.reverse();
+                    return Some(path);
+                }
+                cur = bones[b].parent;
+                steps += 1;
+                if steps > bone_count {
+                    break;
+                }
+            }
+            None
+        })
+        .collect();
+
+    let mut any_modified = false;
     for _ in 0..chain.loop_count {
         let eff_pos = state.world_position(chain.effector_bone);
         if eff_pos.distance_squared(target_pos) < 1e-8 {
             break;
         }
 
-        for link in &chain.links {
+        for (link_idx, link) in chain.links.iter().enumerate() {
             if link.bone >= bone_count {
                 continue;
             }
@@ -63,12 +93,10 @@ pub fn solve_ik_chain(skeleton: &Skeleton, chain: &IkChain, state: &mut Skeleton
             let dir_target = to_target / len_target;
 
             let delta_world = clamped_rotation_arc(dir_eff, dir_target, max_step);
-            let parent_rot = skeleton.bones()[link.bone]
-                .parent
-                .map_or(Quat::IDENTITY, |p| {
-                    let (_, rot, _) = state.world_matrices[p].to_scale_rotation_translation();
-                    rot.normalize()
-                });
+            let parent_rot = bones[link.bone].parent.map_or(Quat::IDENTITY, |p| {
+                let (_, rot, _) = state.world_matrices[p].to_scale_rotation_translation();
+                rot.normalize()
+            });
             let delta_local = (parent_rot.inverse() * delta_world * parent_rot).normalize();
             let mut next_local = (delta_local * state.local_rotations[link.bone]).normalize();
 
@@ -81,7 +109,21 @@ pub fn solve_ik_chain(skeleton: &Skeleton, chain: &IkChain, state: &mut Skeleton
             }
 
             state.local_rotations[link.bone] = next_local;
-            skeleton.update_world_from(link.bone, state);
+            any_modified = true;
+            if let Some(path) = &chain_paths[link_idx] {
+                skeleton.update_world_chain(path, state);
+            } else {
+                skeleton.update_world_from(link.bone, state);
+            }
+        }
+    }
+
+    // Propagate once from the root-most link(s) so non-chain children (e.g. toes) stay updated.
+    if any_modified {
+        if let Some(root_most) = chain.links.last() {
+            if root_most.bone < bone_count {
+                skeleton.update_world_from(root_most.bone, state);
+            }
         }
     }
 }

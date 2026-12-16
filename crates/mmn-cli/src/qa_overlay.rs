@@ -52,7 +52,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     let margin = 8i32;
     let card_x = margin;
     let card_y = margin;
-    let card_w = (width as i32 - margin * 2).min(496);
+    let card_w = (width as i32 - margin * 2).min(420);
     let card_h = (height as i32 - margin * 2).min(116);
     if card_w <= 4 || card_h <= 4 {
         return;

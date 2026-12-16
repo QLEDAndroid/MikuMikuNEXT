@@ -301,6 +301,30 @@ impl Skeleton {
         }
     }
 
+    /// Updates `world_matrices` and `skin_matrices` ONLY along an ordered top-down bone chain.
+    /// Used inside CCD IK inner iterations to avoid full-skeleton traversal.
+    pub fn update_world_chain(&self, chain_top_down: &[usize], state: &mut SkeletonState) {
+        let bone_count = self.bones.len();
+        if state.world_matrices.len() != bone_count {
+            return;
+        }
+        for &idx in chain_top_down {
+            if idx >= bone_count {
+                continue;
+            }
+            let parent_world = self.bones[idx]
+                .parent
+                .map_or(Mat4::IDENTITY, |p| state.world_matrices[p]);
+            let local_mat = Mat4::from_rotation_translation(
+                state.local_rotations[idx],
+                self.rest_offsets[idx] + state.local_translations[idx],
+            );
+            let world_mat = parent_world * local_mat;
+            state.world_matrices[idx] = world_mat;
+            state.skin_matrices[idx] = world_mat * self.inv_bind_matrices[idx];
+        }
+    }
+
     fn is_descendant(&self, mut bone: usize, ancestor: usize) -> bool {
         while let Some(p) = self.bones[bone].parent {
             if p == ancestor {

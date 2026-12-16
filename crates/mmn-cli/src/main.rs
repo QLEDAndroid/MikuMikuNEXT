@@ -82,6 +82,10 @@ enum Commands {
         overlay: bool,
         #[arg(long)]
         video: Option<PathBuf>,
+        #[arg(long, default_value_t = 960)]
+        width: u32,
+        #[arg(long, default_value_t = 540)]
+        height: u32,
     },
 }
 
@@ -216,6 +220,8 @@ fn main() -> Result<()> {
             max_stretch,
             overlay,
             video,
+            width,
+            height,
         } => {
             run_qa(
                 &model,
@@ -227,6 +233,8 @@ fn main() -> Result<()> {
                 max_stretch,
                 overlay,
                 video.as_deref(),
+                width,
+                height,
             )?;
         }
     }
@@ -440,6 +448,8 @@ fn run_qa(
     max_stretch: f32,
     overlay: bool,
     video_path: Option<&std::path::Path>,
+    width: u32,
+    height: u32,
 ) -> Result<()> {
     let model_bytes = std::fs::read(model_path)
         .with_context(|| format!("failed to read model: {}", model_path.display()))?;
@@ -535,6 +545,7 @@ fn run_qa(
         .unwrap_or("model")
         .to_string();
 
+    let res_str = format!("{width}x{height}");
     let mut ffmpeg_child: Option<Child> = if let Some(vpath) = video_path {
         if let Some(parent) = vpath.parent() {
             if !parent.as_os_str().is_empty() {
@@ -543,7 +554,7 @@ fn run_qa(
         }
         match Command::new("ffmpeg")
             .args([
-                "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "512x512", "-r", "30", "-i", "-",
+                "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &res_str, "-r", "30", "-i", "-",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
             ])
             .arg(vpath)
@@ -589,9 +600,10 @@ fn run_qa(
         fk_ik_ms_sum += fk_ik_ms;
 
         let t2 = Instant::now();
+        let step_dt = 1.0f32 / (hz.max(30) as f32);
         if let Some(rig) = &phys_rig {
-            rig.sync_before_physics_with_dt(&mut phys_world, &state, 1.0 / 30.0);
-            phys_world.step(1.0 / 30.0);
+            rig.sync_before_physics_with_dt(&mut phys_world, &state, step_dt);
+            phys_world.step_single();
             rig.sync_after_physics(&phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
         }
@@ -606,7 +618,7 @@ fn run_qa(
         if need_snapshot || need_video {
             render_scene.update_skeleton(&state);
             gpu_scene.update_pose(&ctx.queue, &render_scene);
-            let mut img = renderer.render_to_image(&ctx, &gpu_scene, &camera, 512, 512)?;
+            let mut img = renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)?;
             if overlay {
                 let done_frames = (frame + 1) as f64;
                 let pre_render_ms = t3.elapsed().as_secs_f64() * 1000.0;

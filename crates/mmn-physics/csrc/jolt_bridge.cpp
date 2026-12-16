@@ -22,7 +22,7 @@
 #include <cmath>
 #include <mutex>
 #include <thread>
-#include <unordered_set>
+#include <vector>
 
 namespace {
 
@@ -98,15 +98,27 @@ public:
     }
 };
 
-inline uint64_t pack_body_pair(uint32_t a, uint32_t b) {
-    const uint32_t lo = std::min(a, b);
-    const uint32_t hi = std::max(a, b);
-    return (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
-}
-
 class MmdGroupFilter final : public JPH::GroupFilter {
 public:
-    std::unordered_set<uint64_t> disabled_pairs;
+    static constexpr uint32_t kMaxMatrixBodies = 512;
+    static constexpr uint32_t kStrideWords = kMaxMatrixBodies / 64;
+
+    // Flat 512x512 bit-matrix (32 KB, L1-cache resident), read-only during simulation step.
+    std::vector<uint64_t> disabled_matrix;
+
+    MmdGroupFilter()
+        : disabled_matrix(static_cast<size_t>(kMaxMatrixBodies) * kStrideWords, 0ULL) {}
+
+    void disable_pair(uint32_t group_a, uint32_t group_b) {
+        if (group_a == 0 || group_b == 0
+            || group_a > kMaxMatrixBodies || group_b > kMaxMatrixBodies) {
+            return;
+        }
+        const uint32_t ia = group_a - 1;
+        const uint32_t ib = group_b - 1;
+        disabled_matrix[static_cast<size_t>(ia) * kStrideWords + (ib >> 6)] |= (1ULL << (ib & 63));
+        disabled_matrix[static_cast<size_t>(ib) * kStrideWords + (ia >> 6)] |= (1ULL << (ia & 63));
+    }
 
     bool CanCollide(
         const JPH::CollisionGroup &inGroup1,
@@ -121,9 +133,13 @@ public:
         if (((mask1 & (1u << g2)) == 0u) || ((mask2 & (1u << g1)) == 0u)) {
             return false;
         }
-        if (!disabled_pairs.empty()) {
-            const uint64_t key = pack_body_pair(inGroup1.GetGroupID(), inGroup2.GetGroupID());
-            if (disabled_pairs.find(key) != disabled_pairs.end()) {
+        const uint32_t ga = inGroup1.GetGroupID();
+        const uint32_t gb = inGroup2.GetGroupID();
+        if (ga > 0 && gb > 0 && ga <= kMaxMatrixBodies && gb <= kMaxMatrixBodies) {
+            const uint32_t ia = ga - 1;
+            const uint32_t ib = gb - 1;
+            const uint64_t word = disabled_matrix[static_cast<size_t>(ia) * kStrideWords + (ib >> 6)];
+            if ((word & (1ULL << (ib & 63))) != 0ULL) {
                 return false;
             }
         }
@@ -193,8 +209,8 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 8;
-        phys_settings.mNumPositionSteps = 4;
+        phys_settings.mNumVelocitySteps = 6;
+        phys_settings.mNumPositionSteps = 3;
         phys_settings.mBaumgarte = 0.35f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
@@ -424,9 +440,7 @@ bool mmn_jolt_world_add_joint_6dof(
         return false;
     }
 
-    if (group_id_a != 0 && group_id_b != 0) {
-        world->group_filter->disabled_pairs.insert(pack_body_pair(group_id_a, group_id_b));
-    }
+    world->group_filter->disable_pair(group_id_a, group_id_b);
 
     auto *six_dof = static_cast<JPH::SixDOFConstraint *>(constraint.GetPtr());
     for (int i = 0; i < 3; ++i) {
