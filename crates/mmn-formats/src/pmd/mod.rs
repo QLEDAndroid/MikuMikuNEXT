@@ -33,7 +33,8 @@ impl PmdModel {
         let morphs = parse_morphs(&mut reader, vertices.len(), limits)?;
         let morph_frames = parse_morph_frames(&mut reader, morphs.len(), limits)?;
         let bone_frame_names = parse_bone_frame_names(&mut reader, limits)?;
-        let bone_frames = parse_bone_frames(&mut reader, bones.len(), bone_frame_names.len(), limits)?;
+        let bone_frames =
+            parse_bone_frames(&mut reader, bones.len(), bone_frame_names.len(), limits)?;
         let english = parse_english(
             &mut reader,
             bones.len(),
@@ -184,10 +185,18 @@ fn parse_bones(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Vec
     let mut bones = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.read_fixed_sjis(NAME_BYTES, "PMD bone name")?;
-        let parent = read_bone_ref(reader.read_i16("PMD bone parent")?, count, "PMD bone parent")?;
+        let parent = read_bone_ref(
+            reader.read_i16("PMD bone parent")?,
+            count,
+            "PMD bone parent",
+        )?;
         let tail = read_bone_ref(reader.read_i16("PMD bone tail")?, count, "PMD bone tail")?;
         let kind = reader.read_u8("PMD bone type")?;
-        let ik = read_bone_ref(reader.read_i16("PMD bone ik")?, u16::MAX as usize, "PMD bone ik")?;
+        let ik = read_bone_ref(
+            reader.read_i16("PMD bone ik")?,
+            u16::MAX as usize,
+            "PMD bone ik",
+        )?;
         let position = reader.read_vec3("PMD bone position")?;
         bones.push(PmdBone {
             name,
@@ -287,10 +296,7 @@ fn parse_bone_frame_names(
     let count = read_count_u8(reader, limits.max_display_frames, "PMD bone frame names")?;
     let mut names = Vec::with_capacity(count);
     for _ in 0..count {
-        names.push(reader.read_fixed_sjis(
-            FRAME_NAME_BYTES,
-            "PMD bone frame name",
-        )?);
+        names.push(reader.read_fixed_sjis(FRAME_NAME_BYTES, "PMD bone frame name")?);
     }
     Ok(names)
 }
@@ -304,7 +310,11 @@ fn parse_bone_frames(
     let count = read_count_u32(reader, limits.max_display_items, "PMD bone frames")?;
     let mut frames = Vec::with_capacity(count);
     for _ in 0..count {
-        let bone = read_bone_ref(reader.read_i16("PMD bone frame bone")?, bone_count, "PMD bone frame bone")?;
+        let bone = read_bone_ref(
+            reader.read_i16("PMD bone frame bone")?,
+            bone_count,
+            "PMD bone frame bone",
+        )?;
         let frame = reader.read_u8("PMD bone frame index")?;
         if usize::from(frame) >= frame_name_count {
             return Err(FormatError::InvalidValue {
@@ -340,10 +350,7 @@ fn parse_english(
     }
     let mut frame_names = Vec::with_capacity(frame_name_count);
     for _ in 0..frame_name_count {
-        frame_names.push(reader.read_fixed_sjis(
-            FRAME_NAME_BYTES,
-            "PMD english frame name",
-        )?);
+        frame_names.push(reader.read_fixed_sjis(FRAME_NAME_BYTES, "PMD english frame name")?);
     }
     Ok(Some(PmdEnglish {
         name,
@@ -357,10 +364,7 @@ fn parse_english(
 fn parse_toon_textures(reader: &mut SafeReader<'_>) -> FormatResult<Vec<String>> {
     let mut textures = Vec::with_capacity(TOON_SLOT_COUNT);
     for _ in 0..TOON_SLOT_COUNT {
-        textures.push(reader.read_fixed_sjis(
-            TOON_TEXTURE_BYTES,
-            "PMD toon texture",
-        )?);
+        textures.push(reader.read_fixed_sjis(TOON_TEXTURE_BYTES, "PMD toon texture")?);
     }
     Ok(textures)
 }

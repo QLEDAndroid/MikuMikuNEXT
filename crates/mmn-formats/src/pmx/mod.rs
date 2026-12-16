@@ -251,7 +251,12 @@ fn parse_textures(
     let count = reader.read_count(limits.max_textures, "PMX textures")?;
     let mut textures = Vec::with_capacity(count);
     for _ in 0..count {
-        textures.push(read_text(reader, &header.globals, limits, "PMX texture path")?);
+        textures.push(read_text(
+            reader,
+            &header.globals,
+            limits,
+            "PMX texture path",
+        )?);
     }
     Ok(textures)
 }
@@ -266,8 +271,12 @@ fn parse_materials(
     let mut materials = Vec::with_capacity(count);
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX material name (local)")?;
-        let name_universal =
-            read_text(reader, &header.globals, limits, "PMX material name (universal)")?;
+        let name_universal = read_text(
+            reader,
+            &header.globals,
+            limits,
+            "PMX material name (universal)",
+        )?;
         let diffuse = reader.read_vec4("PMX material diffuse")?;
         let specular = reader.read_vec3("PMX material specular")?;
         let specularity = reader.read_f32("PMX material specularity")?;
@@ -338,15 +347,15 @@ fn parse_bones(
             PmxBoneTail::Offset(reader.read_vec3("PMX bone tail offset")?)
         };
 
-        let inherit = if flags & (bone_flags::INHERIT_ROTATION | bone_flags::INHERIT_TRANSLATION) != 0
-        {
-            Some(PmxInherit {
-                parent: required_ref(reader, sizes.bone, "PMX bone inherit parent")?,
-                weight: reader.read_f32("PMX bone inherit weight")?,
-            })
-        } else {
-            None
-        };
+        let inherit =
+            if flags & (bone_flags::INHERIT_ROTATION | bone_flags::INHERIT_TRANSLATION) != 0 {
+                Some(PmxInherit {
+                    parent: required_ref(reader, sizes.bone, "PMX bone inherit parent")?,
+                    weight: reader.read_f32("PMX bone inherit weight")?,
+                })
+            } else {
+                None
+            };
 
         let fixed_axis = if flags & bone_flags::FIXED_AXIS != 0 {
             Some(reader.read_vec3("PMX bone fixed axis")?)
@@ -398,21 +407,13 @@ fn parse_ik(
     header: &PmxHeader,
     limits: &Limits,
 ) -> FormatResult<PmxIk> {
-    let target = required_ref(
-        reader,
-        header.globals.index_sizes.bone,
-        "PMX IK target",
-    )?;
+    let target = required_ref(reader, header.globals.index_sizes.bone, "PMX IK target")?;
     let loop_count = reader.read_i32("PMX IK loop count")?;
     let limit_radians = reader.read_f32("PMX IK limit")?;
     let link_count = reader.read_count(limits.max_ik_links, "PMX IK links")?;
     let mut links = Vec::with_capacity(link_count);
     for _ in 0..link_count {
-        let bone = required_ref(
-            reader,
-            header.globals.index_sizes.bone,
-            "PMX IK link bone",
-        )?;
+        let bone = required_ref(reader, header.globals.index_sizes.bone, "PMX IK link bone")?;
         let limits = match reader.read_u8("PMX IK link limit flag")? {
             0 => None,
             1 => Some([
@@ -446,8 +447,12 @@ fn parse_morphs(
     let mut morphs = Vec::with_capacity(count);
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX morph name (local)")?;
-        let name_universal =
-            read_text(reader, &header.globals, limits, "PMX morph name (universal)")?;
+        let name_universal = read_text(
+            reader,
+            &header.globals,
+            limits,
+            "PMX morph name (universal)",
+        )?;
         let panel = reader.read_u8("PMX morph panel")?;
         let morph_type = reader.read_u8("PMX morph type")?;
         let offset_count = reader.read_count(limits.max_morph_offsets, "PMX morph offsets")?;
@@ -488,8 +493,7 @@ fn parse_morphs(
                 let mut offsets = Vec::with_capacity(offset_count);
                 for _ in 0..offset_count {
                     offsets.push(PmxUvMorphOffset {
-                        vertex: reader
-                            .read_pmx_vertex_index(sizes.vertex, "PMX uv morph index")?,
+                        vertex: reader.read_pmx_vertex_index(sizes.vertex, "PMX uv morph index")?,
                         offset: reader.read_vec4("PMX uv morph offset")?,
                     });
                 }
@@ -641,8 +645,12 @@ fn parse_rigid_bodies(
     let bone_size = header.globals.index_sizes.bone;
     let mut bodies = Vec::with_capacity(count);
     for _ in 0..count {
-        let name_local =
-            read_text(reader, &header.globals, limits, "PMX rigid body name (local)")?;
+        let name_local = read_text(
+            reader,
+            &header.globals,
+            limits,
+            "PMX rigid body name (local)",
+        )?;
         let name_universal = read_text(
             reader,
             &header.globals,
@@ -693,8 +701,12 @@ fn parse_joints(
     let mut joints = Vec::with_capacity(count);
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX joint name (local)")?;
-        let name_universal =
-            read_text(reader, &header.globals, limits, "PMX joint name (universal)")?;
+        let name_universal = read_text(
+            reader,
+            &header.globals,
+            limits,
+            "PMX joint name (universal)",
+        )?;
         let joint_type = reader.read_u8("PMX joint type")?;
         let rigid_body_a = required_ref(reader, rb_size, "PMX joint rigid body a")?;
         let rigid_body_b = required_ref(reader, rb_size, "PMX joint rigid body b")?;
@@ -734,8 +746,12 @@ fn parse_soft_bodies(
     let sizes = header.globals.index_sizes;
     let mut bodies = Vec::with_capacity(count);
     for _ in 0..count {
-        let name_local =
-            read_text(reader, &header.globals, limits, "PMX soft body name (local)")?;
+        let name_local = read_text(
+            reader,
+            &header.globals,
+            limits,
+            "PMX soft body name (local)",
+        )?;
         let name_universal = read_text(
             reader,
             &header.globals,
@@ -743,8 +759,7 @@ fn parse_soft_bodies(
             "PMX soft body name (universal)",
         )?;
         let shape = reader.read_u8("PMX soft body shape")?;
-        let material =
-            reader.read_pmx_signed_index(sizes.material, "PMX soft body material")?;
+        let material = reader.read_pmx_signed_index(sizes.material, "PMX soft body material")?;
         let group = reader.read_u8("PMX soft body group")?;
         let non_collision_mask = reader.read_u16("PMX soft body mask")?;
         let flags = reader.read_u8("PMX soft body flags")?;
@@ -763,7 +778,8 @@ fn parse_soft_bodies(
         for _ in 0..anchor_count {
             anchors.push(PmxSoftBodyAnchor {
                 rigid_body: required_ref(reader, sizes.rigid_body, "PMX soft body anchor body")?,
-                vertex: reader.read_pmx_vertex_index(sizes.vertex, "PMX soft body anchor vertex")?,
+                vertex: reader
+                    .read_pmx_vertex_index(sizes.vertex, "PMX soft body anchor vertex")?,
                 near_mode: reader.read_u8("PMX soft body anchor near mode")?,
             });
         }
@@ -816,11 +832,7 @@ fn read_text(
     reader.read_pmx_text(globals.text_encoding, limits.max_string_bytes, what)
 }
 
-fn required_ref(
-    reader: &mut SafeReader<'_>,
-    size: u8,
-    what: &'static str,
-) -> FormatResult<u32> {
+fn required_ref(reader: &mut SafeReader<'_>, size: u8, what: &'static str) -> FormatResult<u32> {
     reader
         .read_pmx_signed_index(size, what)?
         .ok_or(FormatError::InvalidValue {
@@ -839,6 +851,7 @@ fn read_f32_array<const N: usize>(
     }
     Ok(values)
 }
+
 
 fn read_i32_array<const N: usize>(
     reader: &mut SafeReader<'_>,

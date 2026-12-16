@@ -208,10 +208,7 @@ fn parses_populated_pmx_2_0() {
     assert!(matches!(model.morphs[0].kind, PmxMorphKind::Vertex(_)));
 
     assert_eq!(model.display_frames.len(), 1);
-    assert_eq!(
-        model.display_frames[0].items,
-        vec![PmxDisplayItem::Bone(0)]
-    );
+    assert_eq!(model.display_frames[0].items, vec![PmxDisplayItem::Bone(0)]);
 }
 
 #[test]
