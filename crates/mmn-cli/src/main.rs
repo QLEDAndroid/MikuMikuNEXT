@@ -394,7 +394,13 @@ fn build_pmd_skeleton(model: &pmd::PmdModel) -> Result<Skeleton> {
     let bone_defs = model
         .bones
         .iter()
-        .map(|b| BoneDef::new(&b.name, b.parent.map(usize::from), Vec3::from_array(b.position)))
+        .map(|b| {
+            BoneDef::new(
+                &b.name,
+                b.parent.map(usize::from),
+                Vec3::from_array(b.position),
+            )
+        })
         .collect();
     Skeleton::new(bone_defs).context("failed to build PMD skeleton")
 }
@@ -415,23 +421,11 @@ fn run_qa(
         .map(|s| s.to_ascii_lowercase());
 
     let (pmx_opt, pmd_opt) = match ext.as_deref() {
-        Some("pmx") => (
-            Some(pmx::parse(&model_bytes, &Limits::default())?),
-            None,
-        ),
-        Some("pmd") => (
-            None,
-            Some(pmd::parse(&model_bytes, &Limits::default())?),
-        ),
+        Some("pmx") => (Some(pmx::parse(&model_bytes, &Limits::default())?), None),
+        Some("pmd") => (None, Some(pmd::parse(&model_bytes, &Limits::default())?)),
         _ => match detect_magic(&model_bytes) {
-            MmdAssetKind::Pmx => (
-                Some(pmx::parse(&model_bytes, &Limits::default())?),
-                None,
-            ),
-            MmdAssetKind::Pmd => (
-                None,
-                Some(pmd::parse(&model_bytes, &Limits::default())?),
-            ),
+            MmdAssetKind::Pmx => (Some(pmx::parse(&model_bytes, &Limits::default())?), None),
+            MmdAssetKind::Pmd => (None, Some(pmd::parse(&model_bytes, &Limits::default())?)),
             _ => bail!("unsupported model format: {}", model_path.display()),
         },
     };
@@ -443,7 +437,14 @@ fn run_qa(
             let names: Vec<String> = m.bones.iter().map(|b| b.name_local.clone()).collect();
             let state = skel.evaluate_fk(&vec![BonePose::default(); skel.len()], true)?;
             let scene = RenderScene::from_pmx(m, &state, model_path.parent());
-            (skel, chains, names, scene, m.rigid_bodies.len(), m.joints.len())
+            (
+                skel,
+                chains,
+                names,
+                scene,
+                m.rigid_bodies.len(),
+                m.joints.len(),
+            )
         } else if let Some(m) = &pmd_opt {
             let skel = build_pmd_skeleton(m)?;
             let names: Vec<String> = m.bones.iter().map(|b| b.name.clone()).collect();
