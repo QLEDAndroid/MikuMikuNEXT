@@ -699,7 +699,7 @@ fn four_link_chain_locked_joints_do_not_stretch() {
             name_universal: format!("skirt_{i}_rb"),
             bone: Some((i + 1) as u32),
             group: 1,
-            non_collision_mask: 0xFFFD,
+            non_collision_mask: 0xFFFC,
             shape: RIGID_BODY_SHAPE_BOX,
             size: [0.3, link_len * 0.5, 0.3],
             position: [0.0, y, 0.0],

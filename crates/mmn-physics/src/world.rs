@@ -31,7 +31,7 @@ impl JoltPhysicsWorld {
             ptr,
             config,
             accumulator: 0.0,
-            collision_steps: 2,
+            collision_steps: 1,
         })
     }
 
