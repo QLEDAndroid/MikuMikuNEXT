@@ -273,7 +273,7 @@ fn parses_and_writes_constraints() {
 fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
+        out.push_str(&format!("{byte:02X}"));
     }
     out
 }
