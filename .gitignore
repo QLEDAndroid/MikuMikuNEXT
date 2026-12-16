@@ -6,6 +6,7 @@ Thumbs.db
 *.mp4
 *.webm
 /out/
+/qa_out/
 
 # Local legacy closed-source MMD/MME/MMM reference binaries
 /tools/legacy-mmd/

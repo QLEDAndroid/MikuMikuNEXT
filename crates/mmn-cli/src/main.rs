@@ -1,12 +1,20 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use glam::{Quat, Vec3};
-use mmn_core::{BoneDef, BoneInherit, BonePose, ProjectMetadata, Skeleton, SkeletonState};
+use mmn_core::{
+    solve_all_ik, BoneDef, BoneInherit, BonePose, IkChain, IkLink, ProjectMetadata, Skeleton,
+    SkeletonState,
+};
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
-use mmn_physics::{bake_physics_to_vmd, BakeConfig};
+use mmn_physics::{
+    bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsConfig, PhysicsWorld, PmxPhysicsRig,
+};
+use mmn_render::{wgpu, MmdRenderer, OrbitCamera, RenderContext, RenderScene};
+use serde::Serialize;
 
 #[derive(Parser)]
 #[command(name = "mmn", version, about = "MikuMikuNEXT headless CLI & MCP host")]
@@ -49,6 +57,21 @@ enum Commands {
         frames: u32,
         #[arg(long, default_value_t = 120)]
         hz: u32,
+    },
+    /// Run automated QA benchmark & integrity checks on a PMX/PMD model
+    Qa {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        motion: Option<PathBuf>,
+        #[arg(long, default_value_t = 150)]
+        frames: u32,
+        #[arg(long, default_value_t = 60)]
+        hz: u32,
+        #[arg(long, default_value = "qa_out")]
+        out_dir: PathBuf,
+        #[arg(long, default_value = "0,30,90,149")]
+        snapshot_frames: String,
     },
 }
 
@@ -173,6 +196,16 @@ fn main() -> Result<()> {
                 out.display()
             );
         }
+        Commands::Qa {
+            model,
+            motion,
+            frames,
+            hz,
+            out_dir,
+            snapshot_frames,
+        } => {
+            run_qa(&model, motion.as_deref(), frames, hz, &out_dir, &snapshot_frames)?;
+        }
     }
     Ok(())
 }
@@ -259,4 +292,374 @@ fn sample_vmd_poses(bone_names: &[String], tracks: &VmdTrackMap, frame: u32) -> 
             }
         })
         .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct QaReport {
+    model: String,
+    frames: u32,
+    physics_hz: u32,
+    bone_count: usize,
+    rigid_body_count: usize,
+    joint_count: usize,
+    vmd_eval_ms_avg: f64,
+    fk_ik_ms_avg: f64,
+    physics_ms_avg: f64,
+    render_ms_avg: f64,
+    total_ms_avg: f64,
+    total_ms_p95: f64,
+    effective_fps: f64,
+    nan_or_inf_bones: u64,
+    exploded_frames: u64,
+    max_bone_drift_ratio: f32,
+    worst_bone: Option<String>,
+    worst_frame: Option<u32>,
+    max_locked_joint_stretch: f32,
+    snapshots: Vec<String>,
+    passed: bool,
+}
+
+#[derive(Debug, Default)]
+struct IntegrityAccum {
+    nan_or_inf_bones: u64,
+    exploded_frames: u64,
+    max_bone_drift_ratio: f32,
+    worst_bone: Option<String>,
+    worst_frame: Option<u32>,
+}
+
+fn check_frame_integrity(
+    frame: u32,
+    state: &SkeletonState,
+    bone_names: &[String],
+    rest_height: f32,
+    accum: &mut IntegrityAccum,
+) {
+    let height = rest_height.max(1.0);
+    let root_pos = state
+        .world_matrices
+        .first()
+        .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
+    let mut frame_exploded = false;
+    for (i, wm) in state.world_matrices.iter().enumerate() {
+        if !wm.is_finite() {
+            accum.nan_or_inf_bones += 1;
+            continue;
+        }
+        let ratio = (wm.w_axis.truncate() - root_pos).length() / height;
+        if ratio > accum.max_bone_drift_ratio {
+            accum.max_bone_drift_ratio = ratio;
+            accum.worst_bone = bone_names.get(i).cloned();
+            accum.worst_frame = Some(frame);
+        }
+        if ratio > 2.5 {
+            frame_exploded = true;
+        }
+    }
+    if frame_exploded {
+        accum.exploded_frames += 1;
+    }
+}
+
+fn build_pmx_ik_chains(model: &pmx::PmxModel) -> Vec<IkChain> {
+    model
+        .bones
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, b)| {
+            let ik = b.ik.as_ref()?;
+            let target = ik.target? as usize;
+            let links = ik
+                .links
+                .iter()
+                .map(|l| IkLink {
+                    bone: l.bone as usize,
+                    limits: l
+                        .limits
+                        .map(|[lo, hi]| (Vec3::from_array(lo), Vec3::from_array(hi))),
+                })
+                .collect();
+            Some(IkChain {
+                ik_bone: idx,
+                effector_bone: target,
+                loop_count: ik.loop_count.max(1) as u32,
+                limit_radians: ik.limit_radians,
+                links,
+            })
+        })
+        .collect()
+}
+
+fn build_pmd_skeleton(model: &pmd::PmdModel) -> Result<Skeleton> {
+    let bone_defs = model
+        .bones
+        .iter()
+        .map(|b| BoneDef::new(&b.name, b.parent.map(usize::from), Vec3::from_array(b.position)))
+        .collect();
+    Skeleton::new(bone_defs).context("failed to build PMD skeleton")
+}
+
+fn run_qa(
+    model_path: &std::path::Path,
+    motion_path: Option<&std::path::Path>,
+    frames: u32,
+    hz: u32,
+    out_dir: &std::path::Path,
+    snapshot_frames_arg: &str,
+) -> Result<()> {
+    let model_bytes = std::fs::read(model_path)
+        .with_context(|| format!("failed to read model: {}", model_path.display()))?;
+    let ext = model_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+
+    let (pmx_opt, pmd_opt) = match ext.as_deref() {
+        Some("pmx") => (
+            Some(pmx::parse(&model_bytes, &Limits::default())?),
+            None,
+        ),
+        Some("pmd") => (
+            None,
+            Some(pmd::parse(&model_bytes, &Limits::default())?),
+        ),
+        _ => match detect_magic(&model_bytes) {
+            MmdAssetKind::Pmx => (
+                Some(pmx::parse(&model_bytes, &Limits::default())?),
+                None,
+            ),
+            MmdAssetKind::Pmd => (
+                None,
+                Some(pmd::parse(&model_bytes, &Limits::default())?),
+            ),
+            _ => bail!("unsupported model format: {}", model_path.display()),
+        },
+    };
+
+    let (skeleton, ik_chains, bone_names, mut render_scene, rb_count, joint_count) =
+        if let Some(m) = &pmx_opt {
+            let skel = build_pmx_skeleton(m)?;
+            let chains = build_pmx_ik_chains(m);
+            let names: Vec<String> = m.bones.iter().map(|b| b.name_local.clone()).collect();
+            let state = skel.evaluate_fk(&vec![BonePose::default(); skel.len()], true)?;
+            let scene = RenderScene::from_pmx(m, &state, model_path.parent());
+            (skel, chains, names, scene, m.rigid_bodies.len(), m.joints.len())
+        } else if let Some(m) = &pmd_opt {
+            let skel = build_pmd_skeleton(m)?;
+            let names: Vec<String> = m.bones.iter().map(|b| b.name.clone()).collect();
+            let state = skel.evaluate_fk(&vec![BonePose::default(); skel.len()], true)?;
+            let scene = RenderScene::from_pmd(m, &state, model_path.parent());
+            (skel, Vec::new(), names, scene, 0, 0)
+        } else {
+            unreachable!()
+        };
+
+    let tracks = if let Some(mpath) = motion_path {
+        let vmd_bytes = std::fs::read(mpath)
+            .with_context(|| format!("failed to read VMD: {}", mpath.display()))?;
+        let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())?;
+        build_vmd_tracks(&vmd_model)
+    } else {
+        HashMap::new()
+    };
+
+    let mut phys_world = JoltPhysicsWorld::new(PhysicsConfig {
+        fixed_timestep_hz: hz.max(30),
+        gravity_y: -9.81,
+        enable_soft_body: false,
+    })?;
+    let phys_rig = if let Some(m) = &pmx_opt {
+        if !m.rigid_bodies.is_empty() {
+            Some(PmxPhysicsRig::from_pmx(
+                &mut phys_world,
+                &m.rigid_bodies,
+                &m.joints,
+                &skeleton,
+            )?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let rest_height = (render_scene.bounds_max.y - render_scene.bounds_min.y).max(1.0);
+    let mut state = skeleton.evaluate_fk(&vec![BonePose::default(); skeleton.len()], true)?;
+    if let Some(rig) = &phys_rig {
+        rig.reset_to_pose(&mut phys_world, &state);
+    }
+
+    let snapshot_set: HashSet<u32> = snapshot_frames_arg
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u32>().ok())
+        .collect();
+
+    std::fs::create_dir_all(out_dir)?;
+    let ctx = RenderContext::new_headless()?;
+    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let gpu_scene = renderer.upload_scene(&ctx, &render_scene);
+    let camera = OrbitCamera::default();
+
+    let mut vmd_ms_sum = 0.0f64;
+    let mut fk_ik_ms_sum = 0.0f64;
+    let mut phys_ms_sum = 0.0f64;
+    let mut render_ms_sum = 0.0f64;
+    let mut total_ms_samples = Vec::with_capacity(frames as usize);
+    let mut accum = IntegrityAccum::default();
+    let mut max_locked_stretch = 0.0f32;
+    let mut snapshots = Vec::new();
+
+    for frame in 0..frames {
+        let t_total = Instant::now();
+
+        let t0 = Instant::now();
+        let poses = sample_vmd_poses(&bone_names, &tracks, frame);
+        vmd_ms_sum += t0.elapsed().as_secs_f64() * 1000.0;
+
+        let t1 = Instant::now();
+        let include_after = phys_rig.is_none();
+        let _ = skeleton.evaluate_fk_into(&poses, &mut state, include_after);
+        solve_all_ik(&skeleton, &ik_chains, &mut state);
+        fk_ik_ms_sum += t1.elapsed().as_secs_f64() * 1000.0;
+
+        let t2 = Instant::now();
+        if let Some(rig) = &phys_rig {
+            rig.sync_before_physics(&mut phys_world, &state);
+            phys_world.step(1.0 / 30.0);
+            rig.sync_after_physics(&phys_world, &skeleton, &mut state);
+            max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
+        }
+        phys_ms_sum += t2.elapsed().as_secs_f64() * 1000.0;
+
+        check_frame_integrity(frame, &state, &bone_names, rest_height, &mut accum);
+
+        let t3 = Instant::now();
+        if snapshot_set.contains(&frame) {
+            render_scene.update_skeleton(&state);
+            gpu_scene.update_pose(&ctx.queue, &render_scene);
+            let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, 512, 512)?;
+            let snap_name = format!("frame_{frame:03}.png");
+            img.save(out_dir.join(&snap_name))?;
+            snapshots.push(snap_name);
+        }
+        render_ms_sum += t3.elapsed().as_secs_f64() * 1000.0;
+
+        total_ms_samples.push(t_total.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    let n = frames.max(1) as f64;
+    let total_sum: f64 = total_ms_samples.iter().sum();
+    let total_avg = total_sum / n;
+    total_ms_samples.sort_by(|a, b| a.total_cmp(b));
+    let p95_idx = ((total_ms_samples.len() as f64) * 0.95)
+        .floor()
+        .min((total_ms_samples.len().saturating_sub(1)) as f64) as usize;
+    let total_p95 = total_ms_samples.get(p95_idx).copied().unwrap_or(0.0);
+    let effective_fps = if total_avg > 0.0 {
+        1000.0 / total_avg
+    } else {
+        0.0
+    };
+    let passed = accum.nan_or_inf_bones == 0 && accum.exploded_frames == 0;
+
+    let report = QaReport {
+        model: model_path.display().to_string(),
+        frames,
+        physics_hz: hz,
+        bone_count: skeleton.len(),
+        rigid_body_count: rb_count,
+        joint_count,
+        vmd_eval_ms_avg: vmd_ms_sum / n,
+        fk_ik_ms_avg: fk_ik_ms_sum / n,
+        physics_ms_avg: phys_ms_sum / n,
+        render_ms_avg: render_ms_sum / n,
+        total_ms_avg: total_avg,
+        total_ms_p95: total_p95,
+        effective_fps,
+        nan_or_inf_bones: accum.nan_or_inf_bones,
+        exploded_frames: accum.exploded_frames,
+        max_bone_drift_ratio: accum.max_bone_drift_ratio,
+        worst_bone: accum.worst_bone,
+        worst_frame: accum.worst_frame,
+        max_locked_joint_stretch: max_locked_stretch,
+        snapshots,
+        passed,
+    };
+
+    let json = serde_json::to_string_pretty(&report)?;
+    std::fs::write(out_dir.join("report.json"), json)?;
+    println!(
+        "QA {} | {:.1} FPS | phys {:.2}ms | drift {:.2} | stretch {:.4} | NaNs {} | {}",
+        model_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("model"),
+        report.effective_fps,
+        report.physics_ms_avg,
+        report.max_bone_drift_ratio,
+        report.max_locked_joint_stretch,
+        report.nan_or_inf_bones,
+        if report.passed { "PASS" } else { "FAIL" }
+    );
+
+    if !report.passed {
+        bail!(
+            "QA failed: nan_or_inf_bones={}, exploded_frames={}",
+            report.nan_or_inf_bones,
+            report.exploded_frames
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Mat4;
+
+    #[test]
+    fn qa_integrity_detects_exploded_and_nan_bones_and_serializes_report() {
+        let names = vec!["root".to_string(), "skirt_0".to_string()];
+        let mut state = SkeletonState::new(2);
+        state.world_matrices[0] = Mat4::from_translation(Vec3::new(0.0, 10.0, 0.0));
+        state.world_matrices[1] = Mat4::from_translation(Vec3::new(0.0, 70.0, 0.0)); // 60 / 20 = 3.0 > 2.5
+
+        let mut accum = IntegrityAccum::default();
+        check_frame_integrity(42, &state, &names, 20.0, &mut accum);
+        assert_eq!(accum.exploded_frames, 1);
+        assert_eq!(accum.worst_bone.as_deref(), Some("skirt_0"));
+        assert_eq!(accum.worst_frame, Some(42));
+        assert!((accum.max_bone_drift_ratio - 3.0).abs() < 1e-4);
+
+        state.world_matrices[1] = Mat4::from_translation(Vec3::new(f32::NAN, 0.0, 0.0));
+        check_frame_integrity(43, &state, &names, 20.0, &mut accum);
+        assert_eq!(accum.nan_or_inf_bones, 1);
+
+        let report = QaReport {
+            model: "test.pmx".into(),
+            frames: 2,
+            physics_hz: 60,
+            bone_count: 2,
+            rigid_body_count: 1,
+            joint_count: 0,
+            vmd_eval_ms_avg: 0.1,
+            fk_ik_ms_avg: 0.2,
+            physics_ms_avg: 0.3,
+            render_ms_avg: 0.4,
+            total_ms_avg: 1.0,
+            total_ms_p95: 1.5,
+            effective_fps: 1000.0,
+            nan_or_inf_bones: accum.nan_or_inf_bones,
+            exploded_frames: accum.exploded_frames,
+            max_bone_drift_ratio: accum.max_bone_drift_ratio,
+            worst_bone: accum.worst_bone,
+            worst_frame: accum.worst_frame,
+            max_locked_joint_stretch: 0.01,
+            snapshots: vec!["frame_000.png".into()],
+            passed: false,
+        };
+        let json = serde_json::to_string_pretty(&report).unwrap();
+        assert!(json.contains("\"exploded_frames\": 1"));
+        assert!(json.contains("\"worst_bone\": \"skirt_0\""));
+    }
 }

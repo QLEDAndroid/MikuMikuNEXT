@@ -42,10 +42,19 @@ struct BoundRigidBody {
     bone_in_body: Mat4,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct LockedJointAnchor {
+    body_a: BodyHandle,
+    body_b: BodyHandle,
+    anchor_in_a: Vec3,
+    anchor_in_b: Vec3,
+}
+
 /// Bound PMX rigid-body and joint rig inside a [`JoltPhysicsWorld`].
 #[derive(Debug, Default)]
 pub struct PmxPhysicsRig {
     bodies: Vec<BoundRigidBody>,
+    locked_joints: Vec<LockedJointAnchor>,
     joint_count: usize,
 }
 
@@ -130,6 +139,7 @@ impl PmxPhysicsRig {
         }
 
         let mut joint_count = 0usize;
+        let mut locked_joints = Vec::new();
         for j in pmx_joints {
             let a = j.rigid_body_a as usize;
             let b = j.rigid_body_b as usize;
@@ -140,10 +150,11 @@ impl PmxPhysicsRig {
                 continue;
             }
 
+            let joint_pos_jolt = mmd_to_jolt_position(Vec3::from_array(j.position));
             let joint_cfg = Joint6DofConfig {
                 body_a: bodies[a].handle,
                 body_b: bodies[b].handle,
-                position: mmd_to_jolt_position(Vec3::from_array(j.position)),
+                position: joint_pos_jolt,
                 rotation: mmd_euler_to_jolt_quat(j.rotation),
                 position_min: Vec3::new(
                     j.position_min[0] * MMD_TO_METERS,
@@ -163,6 +174,23 @@ impl PmxPhysicsRig {
 
             if world.add_joint_6dof(&joint_cfg).is_ok() {
                 joint_count += 1;
+                let linear_locked = (0..3).all(|axis| {
+                    (j.position_max[axis] - j.position_min[axis]).abs() < 1e-5
+                        && j.position_min[axis].abs() < 1e-5
+                });
+                if linear_locked {
+                    if let (Ok((pa, ra)), Ok((pb, rb))) = (
+                        world.get_body_transform(bodies[a].handle),
+                        world.get_body_transform(bodies[b].handle),
+                    ) {
+                        locked_joints.push(LockedJointAnchor {
+                            body_a: bodies[a].handle,
+                            body_b: bodies[b].handle,
+                            anchor_in_a: ra.inverse() * (joint_pos_jolt - pa),
+                            anchor_in_b: rb.inverse() * (joint_pos_jolt - pb),
+                        });
+                    }
+                }
             }
         }
 
@@ -170,6 +198,7 @@ impl PmxPhysicsRig {
 
         Ok(Self {
             bodies,
+            locked_joints,
             joint_count,
         })
     }
@@ -182,6 +211,26 @@ impl PmxPhysicsRig {
     /// Number of active 6-DOF joints created.
     pub fn joint_count(&self) -> usize {
         self.joint_count
+    }
+
+    /// Computes the maximum anchor separation (in MMD units) across all linear-locked 6-DOF joints.
+    pub fn locked_joint_max_stretch(&self, world: &JoltPhysicsWorld) -> f32 {
+        let mut max_stretch = 0.0f32;
+        for j in &self.locked_joints {
+            let (Ok((pa, ra)), Ok((pb, rb))) = (
+                world.get_body_transform(j.body_a),
+                world.get_body_transform(j.body_b),
+            ) else {
+                continue;
+            };
+            let wa = pa + ra * j.anchor_in_a;
+            let wb = pb + rb * j.anchor_in_b;
+            let sep_mmd = (wa - wb).length() / MMD_TO_METERS;
+            if sep_mmd.is_finite() {
+                max_stretch = max_stretch.max(sep_mmd);
+            }
+        }
+        max_stretch
     }
 
     /// Returns the opaque handle of body `index`, if in bounds.
