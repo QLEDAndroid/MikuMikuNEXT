@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 
 use crate::camera::OrbitCamera;
 use crate::context::{RenderContext, RenderError};
-use crate::scene::{BaseVertex, MaterialUniform, RenderScene, SkinnedVertex};
+use crate::scene::{BaseVertex, RenderScene, SkinnedVertex};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
