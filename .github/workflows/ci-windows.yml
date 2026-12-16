@@ -49,6 +49,7 @@ jobs:
       - name: Upload Windows binaries artifact
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
+        continue-on-error: true # Artifact storage quota must not fail the code gate.
         with:
           name: MikuMikuNEXT-windows-x64
           path: |
