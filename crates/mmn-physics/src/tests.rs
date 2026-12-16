@@ -1,8 +1,6 @@
 use glam::{Quat, Vec3};
 use mmn_core::{BoneDef, BonePose, Skeleton};
-use mmn_formats::pmx::{
-    PmxJoint, PmxRigidBody, RIGID_BODY_SHAPE_BOX, RIGID_BODY_SHAPE_SPHERE,
-};
+use mmn_formats::pmx::{PmxJoint, PmxRigidBody, RIGID_BODY_SHAPE_BOX, RIGID_BODY_SHAPE_SPHERE};
 
 use crate::{
     BodyMode, ColliderShape, Joint6DofConfig, JoltPhysicsWorld, PhysicsConfig, PhysicsWorld,

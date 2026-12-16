@@ -6,8 +6,7 @@ use mmn_core::{
     jolt_to_mmd_position, mmd_to_jolt_position, Skeleton, SkeletonState, MMD_TO_METERS,
 };
 use mmn_formats::pmx::{
-    PmxJoint, PmxRigidBody, RIGID_BODY_SHAPE_BOX, RIGID_BODY_SHAPE_CAPSULE,
-    RIGID_BODY_SHAPE_SPHERE,
+    PmxJoint, PmxRigidBody, RIGID_BODY_SHAPE_BOX, RIGID_BODY_SHAPE_CAPSULE, RIGID_BODY_SHAPE_SPHERE,
 };
 
 use crate::types::{
@@ -106,11 +105,17 @@ impl PmxPhysicsRig {
 
             let handle = world.add_rigid_body(&cfg)?;
 
-            let bone_index = rb.bone.map(|idx| idx as usize).filter(|&i| i < skeleton.len());
+            let bone_index = rb
+                .bone
+                .map(|idx| idx as usize)
+                .filter(|&i| i < skeleton.len());
             let (body_in_bone, bone_in_body) = if let Some(bi) = bone_index {
                 let bone_bind = Mat4::from_translation(skeleton.bones()[bi].bind_position);
                 let body_bind = Mat4::from_rotation_translation(mmd_rot, mmd_pos);
-                (bone_bind.inverse() * body_bind, body_bind.inverse() * bone_bind)
+                (
+                    bone_bind.inverse() * body_bind,
+                    body_bind.inverse() * bone_bind,
+                )
             } else {
                 (Mat4::IDENTITY, Mat4::IDENTITY)
             };
