@@ -1,6 +1,9 @@
-use anyhow::Result;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use mmn_core::ProjectMetadata;
+use mmn_core::{ProjectMetadata, SkeletonState};
+use mmn_formats::{pmx, Limits};
 
 #[derive(Parser)]
 #[command(name = "mmn", version, about = "MikuMikuNEXT headless CLI & MCP host")]
@@ -20,6 +23,17 @@ enum Commands {
         #[arg(long, default_value = "stdio")]
         transport: String,
     },
+    /// Render a headless PNG snapshot of a PMX model
+    Snapshot {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 512)]
+        width: u32,
+        #[arg(long, default_value_t = 512)]
+        height: u32,
+    },
 }
 
 fn main() -> Result<()> {
@@ -35,6 +49,31 @@ fn main() -> Result<()> {
         }
         Commands::Mcp { transport } => {
             eprintln!("MikuMikuNEXT MCP server stub ready (transport={transport}). Full JSON-RPC loop lands in Milestone M7.");
+        }
+        Commands::Snapshot {
+            model,
+            out,
+            width,
+            height,
+        } => {
+            let bytes = std::fs::read(&model)
+                .with_context(|| format!("failed to read PMX model: {}", model.display()))?;
+            let pmx_model = pmx::parse(&bytes, &Limits::default())
+                .with_context(|| format!("failed to parse PMX model: {}", model.display()))?;
+            let skeleton = SkeletonState::new(pmx_model.bones.len());
+            let img = mmn_render::render_pmx_snapshot(
+                &pmx_model,
+                &skeleton,
+                model.parent(),
+                width,
+                height,
+            )?;
+            if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            img.save(&out)
+                .with_context(|| format!("failed to write PNG snapshot: {}", out.display()))?;
+            println!("Saved {}x{} snapshot to {}", width, height, out.display());
         }
     }
     Ok(())

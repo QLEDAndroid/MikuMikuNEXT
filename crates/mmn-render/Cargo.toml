@@ -5,4 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bytemuck = { version = "1.21", features = ["derive"] }
+glam.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp"] }
+mmn-core.workspace = true
+mmn-formats.workspace = true
+pollster = "0.4"
 serde.workspace = true
+thiserror.workspace = true
+wgpu = "24.0"
