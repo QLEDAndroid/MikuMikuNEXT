@@ -144,8 +144,7 @@ impl ApplicationHandler for App {
                 if let Some((lx, ly)) = self.last_cursor {
                     let dx = (cur.0 - lx) as f32;
                     let dy = (cur.1 - ly) as f32;
-                    let pan_mode =
-                        self.mmb_down || (self.rmb_down && self.modifiers.shift_key());
+                    let pan_mode = self.mmb_down || (self.rmb_down && self.modifiers.shift_key());
                     if pan_mode {
                         let scale = self.camera.distance * 0.0015;
                         self.camera.pan(-dx * scale, dy * scale);
@@ -189,11 +188,12 @@ impl ApplicationHandler for App {
                         let color_view = frame
                             .texture
                             .create_view(&wgpu::TextureViewDescriptor::default());
-                        let mut encoder = vp.ctx.device.create_command_encoder(
-                            &wgpu::CommandEncoderDescriptor {
-                                label: Some("mmn-viewport-encoder"),
-                            },
-                        );
+                        let mut encoder =
+                            vp.ctx
+                                .device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("mmn-viewport-encoder"),
+                                });
                         vp.renderer.encode_scene_passes(
                             &vp.ctx.queue,
                             &mut encoder,
