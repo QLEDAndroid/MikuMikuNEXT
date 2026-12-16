@@ -689,6 +689,7 @@ fn parse_skin_weights(scanner: &mut Scanner<'_>, limits: &Limits) -> FormatResul
 }
 
 fn expect_close(scanner: &mut Scanner<'_>, what: &'static str) -> FormatResult<()> {
+    scanner.skip_separators()?;
     match scanner.next()? {
         Token::Close => Ok(()),
         Token::Eof => Err(FormatError::UnexpectedEof(what)),
