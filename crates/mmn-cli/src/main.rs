@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use mmn_core::{ProjectMetadata, SkeletonState};
-use mmn_formats::{detect_magic, pmd, pmx, Limits, MmdAssetKind};
+use glam::{Quat, Vec3};
+use mmn_core::{BoneDef, BoneInherit, BonePose, ProjectMetadata, Skeleton, SkeletonState};
+use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
+use mmn_physics::{bake_physics_to_vmd, BakeConfig};
 
 #[derive(Parser)]
 #[command(name = "mmn", version, about = "MikuMikuNEXT headless CLI & MCP host")]
@@ -33,6 +36,19 @@ enum Commands {
         width: u32,
         #[arg(long, default_value_t = 512)]
         height: u32,
+    },
+    /// Bake rigid-body physics for a PMX model into a VMD motion file
+    BakePhysics {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        motion: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 120)]
+        frames: u32,
+        #[arg(long, default_value_t = 120)]
+        hz: u32,
     },
 }
 
@@ -99,6 +115,144 @@ fn main() -> Result<()> {
                 .with_context(|| format!("failed to write PNG snapshot: {}", out.display()))?;
             println!("Saved {}x{} snapshot to {}", width, height, out.display());
         }
+        Commands::BakePhysics {
+            model,
+            motion,
+            out,
+            frames,
+            hz,
+        } => {
+            let model_bytes = std::fs::read(&model)
+                .with_context(|| format!("failed to read model: {}", model.display()))?;
+            let pmx_model = pmx::parse(&model_bytes, &Limits::default())
+                .with_context(|| format!("failed to parse PMX: {}", model.display()))?;
+
+            let skeleton = build_pmx_skeleton(&pmx_model)?;
+            let tracks = if let Some(motion_path) = motion {
+                let vmd_bytes = std::fs::read(&motion_path)
+                    .with_context(|| format!("failed to read VMD: {}", motion_path.display()))?;
+                let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())
+                    .with_context(|| format!("failed to parse VMD: {}", motion_path.display()))?;
+                build_vmd_tracks(&vmd_model)
+            } else {
+                HashMap::new()
+            };
+
+            let bone_names: Vec<String> = pmx_model
+                .bones
+                .iter()
+                .map(|b| b.name_local.clone())
+                .collect();
+
+            let baked = bake_physics_to_vmd(
+                &pmx_model.header.name_local,
+                &skeleton,
+                &pmx_model.rigid_bodies,
+                &pmx_model.joints,
+                BakeConfig {
+                    frames,
+                    physics_hz: hz,
+                    gravity_y: -9.81,
+                },
+                |frame| sample_vmd_poses(&bone_names, &tracks, frame),
+            )?;
+
+            let vmd_bytes = vmd::write(&baked).context("failed to serialize baked VMD")?;
+            if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&out, vmd_bytes)
+                .with_context(|| format!("failed to write VMD: {}", out.display()))?;
+            println!(
+                "Baked {} bone keyframes ({} frames @ {} Hz) to {}",
+                baked.bone_frames.len(),
+                frames,
+                hz,
+                out.display()
+            );
+        }
     }
     Ok(())
+}
+
+fn build_pmx_skeleton(model: &pmx::PmxModel) -> Result<Skeleton> {
+    let bone_defs = model
+        .bones
+        .iter()
+        .map(|b| {
+            let inherit = b.inherit.map(|inh| BoneInherit {
+                parent: inh.parent as usize,
+                weight: inh.weight,
+                rotate: (b.flags & pmx::BONE_FLAG_INHERIT_ROTATION) != 0,
+                translate: (b.flags & pmx::BONE_FLAG_INHERIT_TRANSLATION) != 0,
+                local: (b.flags & pmx::BONE_FLAG_LOCAL_INHERIT) != 0,
+            });
+            BoneDef {
+                name: b.name_local.clone(),
+                parent: b.parent.map(|p| p as usize),
+                bind_position: Vec3::from_array(b.position),
+                deform_layer: b.deform_layer,
+                deform_after_physics: (b.flags & pmx::BONE_FLAG_AFTER_PHYSICS) != 0,
+                inherit,
+            }
+        })
+        .collect();
+    Skeleton::new(bone_defs).context("failed to build PMX skeleton")
+}
+
+type VmdTrackMap = HashMap<String, Vec<(u32, Vec3, Quat)>>;
+
+fn build_vmd_tracks(motion: &vmd::VmdModel) -> VmdTrackMap {
+    let mut map: VmdTrackMap = HashMap::new();
+    for kf in &motion.bone_frames {
+        let pos = Vec3::from_array(kf.position);
+        let rot = Quat::from_array(kf.rotation);
+        let rot = if rot.is_finite() && rot.length_squared() > 1e-12 {
+            rot.normalize()
+        } else {
+            Quat::IDENTITY
+        };
+        map.entry(kf.name.clone())
+            .or_default()
+            .push((kf.frame, pos, rot));
+    }
+    for keys in map.values_mut() {
+        keys.sort_by_key(|(f, _, _)| *f);
+    }
+    map
+}
+
+fn sample_vmd_poses(bone_names: &[String], tracks: &VmdTrackMap, frame: u32) -> Vec<BonePose> {
+    bone_names
+        .iter()
+        .map(|name| {
+            let Some(keys) = tracks.get(name) else {
+                return BonePose::default();
+            };
+            if keys.is_empty() {
+                return BonePose::default();
+            }
+            let idx = keys.partition_point(|(f, _, _)| *f <= frame);
+            let (translation, rotation) = if idx == 0 {
+                (keys[0].1, keys[0].2)
+            } else if idx >= keys.len() {
+                let last = keys[keys.len() - 1];
+                (last.1, last.2)
+            } else {
+                let (f0, p0, r0) = keys[idx - 1];
+                let (f1, p1, r1) = keys[idx];
+                if f1 <= f0 {
+                    (p1, r1)
+                } else {
+                    let t = (frame - f0) as f32 / (f1 - f0) as f32;
+                    (p0.lerp(p1, t), r0.slerp(r1, t))
+                }
+            };
+            BonePose {
+                translation,
+                rotation,
+                ..Default::default()
+            }
+        })
+        .collect()
 }

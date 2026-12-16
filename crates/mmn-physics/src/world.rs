@@ -148,6 +148,32 @@ impl JoltPhysicsWorld {
         Ok(())
     }
 
+    /// Moves a body to the given world-space transform and zeros linear/angular velocities.
+    ///
+    /// Used when scrubbing or jumping on the timeline so physics does not explode.
+    pub fn reset_body_transform(
+        &mut self,
+        handle: BodyHandle,
+        position: Vec3,
+        rotation: Quat,
+    ) -> Result<(), PhysicsError> {
+        if !position.is_finite() || !rotation.is_finite() {
+            return Err(PhysicsError::NonFiniteTransform);
+        }
+        let pos = position.to_array();
+        let rot = rotation.normalize().to_array();
+        // SAFETY: `self.ptr`, `pos`, and `rot` are valid.
+        unsafe {
+            ffi::mmn_jolt_world_reset_body_transform(
+                self.ptr.as_ptr(),
+                handle.0,
+                pos.as_ptr(),
+                rot.as_ptr(),
+            );
+        }
+        Ok(())
+    }
+
     /// Reads the world-space transform of `handle`, guarding against NaN/Inf.
     pub fn get_body_transform(&self, handle: BodyHandle) -> Result<(Vec3, Quat), PhysicsError> {
         let mut pos = [0.0f32; 3];

@@ -1,9 +1,9 @@
-# Handoff — M2 → M3
+# Handoff — M3 → M4
 
-- M2 complete on `milestone/m2`; gate report: `docs/gates/M2-report.md` (awaiting Headmaster `DONE:`).
-- `mmn-render`: `wgpu` 24.0 (`DX12 | VULKAN` + software fallback), `OrbitCamera`, `RenderScene` (`PmxModel` + `SkeletonState`), `skin_morph.wgsl` compute pass (BDEF1/2/4, SDEF fallback, vertex morphs), `toon.wgsl` (toon ramp, diffuse, sphere map, edge pass), PNG readback.
-- `apps/mikumikunext`: `winit` 0.30 desktop viewport (`#14161A` clear, `--model`, RMB orbit, MMB/Shift+RMB pan, scroll zoom, `R` reset).
-- `mmn-cli`: `mmn snapshot --model <path> --out <png> --width 512 --height 512`.
-- CI: `.github/workflows/ci-windows.yml` uploads `mikumikunext.exe` + `mmn.exe` to rolling `m2-dev` GitHub Pre-Release.
+- M3 complete on `milestone/m3`; gate report: `docs/gates/M3-report.md` (awaiting Headmaster `DONE:`).
+- `mmn-physics`: Jolt Physics C++ FFI (`csrc/jolt_bridge.{h,cpp}`, `JPH_CROSS_PLATFORM_DETERMINISTIC`), RAII `JoltPhysicsWorld`, `PmxPhysicsRig` (Before/AfterPhysics, `DynamicBonePos`, `reset_to_pose`), `bake_physics_to_vmd`.
+- `mmn-cli`: `mmn bake-physics --model <pmx> [--motion <vmd>] --out <baked.vmd> --frames <N> [--hz 120]`.
+- `mmn-formats`: PMD `1.0` header (`0x3F800000`) fixed and regression-tested.
+- CI: `.github/workflows/ci-windows.yml` uploads `mikumikunext.exe` + `mmn.exe` to rolling `m3-dev` pre-release.
 - No local cargo (ADR-011): verify via `.\scripts\ci-gate.ps1`.
-- M3 entry: `crates/mmn-physics` — Jolt Physics FFI (`vendor/joltphysics` `joltc` bridge), PMX rigid-body/joint mapper, bake-to-VMD.
+- M4 entry: Built-in Raycast WGSL pipeline + standalone Shader Packs (`pdaft-ft`/`pdmm-toon`/`pdx-f2nd`/`pjsk-sekai`) + `.emm`/`.emd`/`.fx` adapter + `.dds`/`.gif` + alpha sorting.

@@ -71,6 +71,13 @@ void mmn_jolt_world_set_body_transform(
     const float rotation_xyzw[4]
 );
 
+void mmn_jolt_world_reset_body_transform(
+    MmnJoltWorld *world,
+    uint32_t body_id,
+    const float position[3],
+    const float rotation_xyzw[4]
+);
+
 bool mmn_jolt_world_get_body_transform(
     const MmnJoltWorld *world,
     uint32_t body_id,

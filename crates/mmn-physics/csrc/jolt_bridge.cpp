@@ -130,6 +130,14 @@ JPH::Quat to_jolt_quat(const float xyzw[4]) {
     return q.Normalized();
 }
 
+bool is_finite3(const float v[3]) {
+    return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+bool is_finite4(const float v[4]) {
+    return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]);
+}
+
 } // namespace
 
 struct MmnJoltWorld {
@@ -168,7 +176,8 @@ extern "C" {
 
 MmnJoltWorld *mmn_jolt_world_create(float gravity_y) {
     ensure_jolt_initialized();
-    return new MmnJoltWorld(gravity_y);
+    const float gy = std::isfinite(gravity_y) ? gravity_y : -9.81f;
+    return new MmnJoltWorld(gy);
 }
 
 void mmn_jolt_world_destroy(MmnJoltWorld *world) {
@@ -176,7 +185,7 @@ void mmn_jolt_world_destroy(MmnJoltWorld *world) {
 }
 
 void mmn_jolt_world_set_gravity(MmnJoltWorld *world, float gravity_y) {
-    if (!world) {
+    if (!world || !std::isfinite(gravity_y)) {
         return;
     }
     world->physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
@@ -188,6 +197,12 @@ bool mmn_jolt_world_add_body(
     uint32_t *out_body_id
 ) {
     if (!world || !desc || !out_body_id) {
+        return false;
+    }
+    if (!is_finite3(desc->size) || !is_finite3(desc->position) || !is_finite4(desc->rotation_xyzw)
+        || !std::isfinite(desc->mass) || !std::isfinite(desc->linear_damping)
+        || !std::isfinite(desc->angular_damping) || !std::isfinite(desc->restitution)
+        || !std::isfinite(desc->friction)) {
         return false;
     }
 
@@ -260,6 +275,12 @@ bool mmn_jolt_world_add_joint_6dof(
     const MmnJoltJointDesc *desc
 ) {
     if (!world || !desc) {
+        return false;
+    }
+    if (!is_finite3(desc->position) || !is_finite4(desc->rotation_xyzw)
+        || !is_finite3(desc->position_min) || !is_finite3(desc->position_max)
+        || !is_finite3(desc->rotation_min) || !is_finite3(desc->rotation_max)
+        || !is_finite3(desc->position_spring) || !is_finite3(desc->rotation_spring)) {
         return false;
     }
 
@@ -364,20 +385,43 @@ void mmn_jolt_world_set_body_transform(
     const float position[3],
     const float rotation_xyzw[4]
 ) {
-    if (!world || !position || !rotation_xyzw) {
+    if (!world || !position || !rotation_xyzw || !is_finite3(position) || !is_finite4(rotation_xyzw)) {
         return;
     }
     const JPH::BodyID id(body_id);
-    if (id.IsInvalid()) {
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    if (id.IsInvalid() || !bi.IsAdded(id)) {
         return;
     }
-    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
     bi.SetPositionAndRotation(
         id,
         JPH::RVec3(position[0], position[1], position[2]),
         to_jolt_quat(rotation_xyzw),
         JPH::EActivation::Activate
     );
+}
+
+void mmn_jolt_world_reset_body_transform(
+    MmnJoltWorld *world,
+    uint32_t body_id,
+    const float position[3],
+    const float rotation_xyzw[4]
+) {
+    if (!world || !position || !rotation_xyzw || !is_finite3(position) || !is_finite4(rotation_xyzw)) {
+        return;
+    }
+    const JPH::BodyID id(body_id);
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    if (id.IsInvalid() || !bi.IsAdded(id)) {
+        return;
+    }
+    bi.SetPositionAndRotation(
+        id,
+        JPH::RVec3(position[0], position[1], position[2]),
+        to_jolt_quat(rotation_xyzw),
+        JPH::EActivation::Activate
+    );
+    bi.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
 }
 
 bool mmn_jolt_world_get_body_transform(
@@ -390,12 +434,13 @@ bool mmn_jolt_world_get_body_transform(
         return false;
     }
     const JPH::BodyID id(body_id);
-    if (id.IsInvalid()) {
+    const JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    if (id.IsInvalid() || !bi.IsAdded(id)) {
         return false;
     }
     JPH::RVec3 pos;
     JPH::Quat rot;
-    world->physics_system.GetBodyInterface().GetPositionAndRotation(id, pos, rot);
+    bi.GetPositionAndRotation(id, pos, rot);
     out_position[0] = static_cast<float>(pos.GetX());
     out_position[1] = static_cast<float>(pos.GetY());
     out_position[2] = static_cast<float>(pos.GetZ());
@@ -414,10 +459,10 @@ void mmn_jolt_world_optimize_broadphase(MmnJoltWorld *world) {
 }
 
 void mmn_jolt_world_step(MmnJoltWorld *world, float dt_seconds, int32_t collision_steps) {
-    if (!world || dt_seconds <= 0.0f) {
+    if (!world || !std::isfinite(dt_seconds) || dt_seconds <= 0.0f) {
         return;
     }
-    const int steps = std::max<int32_t>(collision_steps, 1);
+    const int steps = std::clamp<int32_t>(collision_steps, 1, 16);
     world->physics_system.Update(dt_seconds, steps, &world->temp_allocator, &world->job_system);
 }
 

@@ -189,6 +189,37 @@ impl PmxPhysicsRig {
         self.bodies.get(index).map(|b| b.handle)
     }
 
+    /// Returns an iterator of `(handle, bone_index, mode)` for all bound bodies.
+    pub(crate) fn bound_bodies(&self) -> impl Iterator<Item = (BodyHandle, Option<usize>, BodyMode)> + '_ {
+        self.bodies
+            .iter()
+            .map(|b| (b.handle, b.bone_index, b.mode))
+    }
+
+    /// Teleports all rigid bodies to match `state` and zeros their velocities.
+    ///
+    /// Prevents timeline-scrub or pose-jump explosions.
+    pub fn reset_to_pose(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
+        for body in &self.bodies {
+            let Some(bone_idx) = body.bone_index else {
+                continue;
+            };
+            if bone_idx >= state.world_matrices.len() {
+                continue;
+            }
+            let body_mmd_world = state.world_matrices[bone_idx] * body.body_in_bone;
+            if !body_mmd_world.is_finite() {
+                continue;
+            }
+            let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
+            let _ = world.reset_body_transform(
+                body.handle,
+                mmd_to_jolt_position(pos_mmd),
+                mmd_quat_to_jolt(rot_mmd),
+            );
+        }
+    }
+
     /// Pushes kinematic bone transforms from `state` into Jolt before stepping physics.
     pub fn sync_before_physics(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
         for body in &self.bodies {

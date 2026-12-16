@@ -306,3 +306,304 @@ fn pmx_rig_sync_before_and_after_physics() {
     // DynamicBonePos preserves FK world translation on the hair bone.
     assert!((state.world_matrices[1].w_axis - expected_hair_pos).length() < 1e-5);
 }
+
+#[test]
+fn thousand_frame_skirt_and_twintail_stress_test() {
+    // 4 kinematic anchors (pelvis, head, hair_l_root, hair_r_root) + 20 dynamic links = 24 bodies, 20 joints.
+    let mut bones = vec![
+        BoneDef::new("pelvis", None, Vec3::new(0.0, 10.0, 0.0)),
+        BoneDef::new("head", Some(0), Vec3::new(0.0, 16.0, 0.0)),
+        BoneDef::new("hair_l_root", Some(1), Vec3::new(-1.5, 16.0, 0.0)),
+        BoneDef::new("hair_r_root", Some(1), Vec3::new(1.5, 16.0, 0.0)),
+    ];
+    let mut pmx_bodies = Vec::with_capacity(24);
+    let mut pmx_joints = Vec::with_capacity(20);
+
+    for (idx, b) in bones.iter().enumerate() {
+        pmx_bodies.push(PmxRigidBody {
+            name_local: format!("{}_rb", b.name),
+            name_universal: format!("{}_rb", b.name),
+            bone: Some(idx as u32),
+            group: 0,
+            non_collision_mask: 0xFFFF,
+            shape: RIGID_BODY_SHAPE_SPHERE,
+            size: [0.8, 0.0, 0.0],
+            position: b.bind_position.to_array(),
+            rotation: [0.0; 3],
+            mass: 1.0,
+            linear_damping: 0.1,
+            angular_damping: 0.1,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: 0,
+        });
+    }
+
+    // 2 twintail chains x 4 dynamic links = 8 bodies, 8 joints.
+    for (side, root_idx, x_pos) in [("l", 2usize, -1.5f32), ("r", 3usize, 1.5f32)] {
+        let mut parent_bone = root_idx;
+        let mut parent_rb = root_idx;
+        for link in 0..4 {
+            let y = 14.5 - link as f32 * 1.5;
+            let bone_idx = bones.len();
+            let rb_idx = pmx_bodies.len();
+            bones.push(BoneDef::new(
+                format!("hair_{side}_{link}"),
+                Some(parent_bone),
+                Vec3::new(x_pos, y, 0.0),
+            ));
+            pmx_bodies.push(PmxRigidBody {
+                name_local: format!("hair_{side}_{link}_rb"),
+                name_universal: format!("hair_{side}_{link}_rb"),
+                bone: Some(bone_idx as u32),
+                group: 1,
+                non_collision_mask: 0xFFFD,
+                shape: RIGID_BODY_SHAPE_BOX,
+                size: [0.4, 0.7, 0.4],
+                position: [x_pos, y, 0.0],
+                rotation: [0.0; 3],
+                mass: 0.5,
+                linear_damping: 0.2,
+                angular_damping: 0.2,
+                restitution: 0.0,
+                friction: 0.5,
+                mode: 2,
+            });
+            pmx_joints.push(PmxJoint {
+                name_local: format!("hair_{side}_{link}_j"),
+                name_universal: format!("hair_{side}_{link}_j"),
+                joint_type: 0,
+                rigid_body_a: parent_rb as u32,
+                rigid_body_b: rb_idx as u32,
+                position: [x_pos, y + 0.75, 0.0],
+                rotation: [0.0; 3],
+                position_min: [0.0; 3],
+                position_max: [0.0; 3],
+                rotation_min: [-0.6, -0.4, -0.6],
+                rotation_max: [0.6, 0.4, 0.6],
+                position_spring: [0.0; 3],
+                rotation_spring: [8.0; 3],
+            });
+            parent_bone = bone_idx;
+            parent_rb = rb_idx;
+        }
+    }
+
+    // 4 skirt chains x 3 dynamic links = 12 bodies, 12 joints.
+    let skirt_offsets = [
+        ("f", 0.0f32, -1.2f32),
+        ("b", 0.0, 1.2),
+        ("l", -1.2, 0.0),
+        ("r", 1.2, 0.0),
+    ];
+    for (dir, sx, sz) in skirt_offsets {
+        let mut parent_bone = 0usize;
+        let mut parent_rb = 0usize;
+        for link in 0..3 {
+            let y = 8.8 - link as f32 * 1.2;
+            let bone_idx = bones.len();
+            let rb_idx = pmx_bodies.len();
+            bones.push(BoneDef::new(
+                format!("skirt_{dir}_{link}"),
+                Some(parent_bone),
+                Vec3::new(sx, y, sz),
+            ));
+            pmx_bodies.push(PmxRigidBody {
+                name_local: format!("skirt_{dir}_{link}_rb"),
+                name_universal: format!("skirt_{dir}_{link}_rb"),
+                bone: Some(bone_idx as u32),
+                group: 2,
+                non_collision_mask: 0xFFFB,
+                shape: RIGID_BODY_SHAPE_BOX,
+                size: [0.5, 0.6, 0.5],
+                position: [sx, y, sz],
+                rotation: [0.0; 3],
+                mass: 0.6,
+                linear_damping: 0.25,
+                angular_damping: 0.25,
+                restitution: 0.0,
+                friction: 0.5,
+                mode: 1,
+            });
+            pmx_joints.push(PmxJoint {
+                name_local: format!("skirt_{dir}_{link}_j"),
+                name_universal: format!("skirt_{dir}_{link}_j"),
+                joint_type: 0,
+                rigid_body_a: parent_rb as u32,
+                rigid_body_b: rb_idx as u32,
+                position: [sx, y + 0.6, sz],
+                rotation: [0.0; 3],
+                position_min: [0.0; 3],
+                position_max: [0.0; 3],
+                rotation_min: [-0.7, -0.4, -0.7],
+                rotation_max: [0.7, 0.4, 0.7],
+                position_spring: [0.0; 3],
+                rotation_spring: [10.0; 3],
+            });
+            parent_bone = bone_idx;
+            parent_rb = rb_idx;
+        }
+    }
+
+    assert_eq!(pmx_bodies.len(), 24);
+    assert_eq!(pmx_joints.len(), 20);
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::offline_120hz()).unwrap();
+    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    assert_eq!(rig.body_count(), 24);
+    assert_eq!(rig.joint_count(), 20);
+
+    let mut poses = vec![BonePose::default(); skeleton.len()];
+    let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
+    rig.reset_to_pose(&mut world, &state);
+
+    for frame in 0..1000u32 {
+        let t = frame as f32 / 30.0;
+        poses[0].translation = Vec3::new((t * 4.0).sin() * 2.0, (t * 6.0).sin() * 0.5, 0.0);
+        poses[0].rotation = Quat::from_rotation_y((t * 3.0).sin() * 0.5);
+        poses[1].rotation = Quat::from_rotation_z((t * 5.0).cos() * 0.25);
+
+        skeleton.evaluate_fk_into(&poses, &mut state, true).unwrap();
+        if frame == 500 {
+            rig.reset_to_pose(&mut world, &state);
+        }
+        rig.sync_before_physics(&mut world, &state);
+        for _ in 0..4 {
+            world.step_single();
+        }
+        rig.sync_after_physics(&world, &skeleton, &mut state);
+
+        let pelvis_pos = state.world_position(0);
+        for (i, wm) in state.world_matrices.iter().enumerate() {
+            assert!(wm.is_finite(), "non-finite world matrix at frame {frame} bone {i}");
+            let dist = (wm.w_axis.truncate() - pelvis_pos).length();
+            assert!(
+                dist < 30.0,
+                "bone {i} exploded at frame {frame}: dist={dist}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bake_physics_to_vmd_round_trip() {
+    let skeleton = Skeleton::new(vec![
+        BoneDef::new("head", None, Vec3::new(0.0, 15.0, 0.0)),
+        BoneDef::new("hair", Some(0), Vec3::new(0.0, 12.0, 0.0)),
+    ])
+    .unwrap();
+    let pmx_bodies = vec![
+        PmxRigidBody {
+            name_local: "head_rb".into(),
+            name_universal: "head_rb".into(),
+            bone: Some(0),
+            group: 0,
+            non_collision_mask: 0xFFFF,
+            shape: RIGID_BODY_SHAPE_SPHERE,
+            size: [1.0, 0.0, 0.0],
+            position: [0.0, 15.0, 0.0],
+            rotation: [0.0; 3],
+            mass: 1.0,
+            linear_damping: 0.1,
+            angular_damping: 0.1,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: 0,
+        },
+        PmxRigidBody {
+            name_local: "hair_rb".into(),
+            name_universal: "hair_rb".into(),
+            bone: Some(1),
+            group: 1,
+            non_collision_mask: 0xFFFF,
+            shape: RIGID_BODY_SHAPE_BOX,
+            size: [0.5, 1.0, 0.5],
+            position: [0.5, 12.0, 0.0],
+            rotation: [0.0; 3],
+            mass: 1.0,
+            linear_damping: 0.1,
+            angular_damping: 0.1,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: 2,
+        },
+    ];
+    let pmx_joints = vec![PmxJoint {
+        name_local: "hair_j".into(),
+        name_universal: "hair_j".into(),
+        joint_type: 0,
+        rigid_body_a: 0,
+        rigid_body_b: 1,
+        position: [0.0, 15.0, 0.0],
+        rotation: [0.0; 3],
+        position_min: [0.0; 3],
+        position_max: [0.0; 3],
+        rotation_min: [-0.6; 3],
+        rotation_max: [0.6; 3],
+        position_spring: [0.0; 3],
+        rotation_spring: [6.0; 3],
+    }];
+
+    let baked = crate::bake_physics_to_vmd(
+        "TestModel",
+        &skeleton,
+        &pmx_bodies,
+        &pmx_joints,
+        crate::BakeConfig {
+            frames: 30,
+            physics_hz: 120,
+            gravity_y: -9.81,
+        },
+        |frame| {
+            vec![
+                BonePose {
+                    rotation: Quat::from_rotation_z((frame as f32 * 0.1).sin() * 0.3),
+                    ..Default::default()
+                },
+                BonePose::default(),
+            ]
+        },
+    )
+    .unwrap();
+
+    assert_eq!(baked.bone_frames.len(), 30);
+    let bytes = mmn_formats::vmd::write(&baked).unwrap();
+    let reparsed = mmn_formats::vmd::parse(&bytes, &mmn_formats::Limits::default()).unwrap();
+    assert_eq!(reparsed.bone_frames.len(), 30);
+    for kf in &reparsed.bone_frames {
+        assert_eq!(kf.name, "hair");
+        assert!(Vec3::from_array(kf.position).is_finite());
+        assert!(Quat::from_array(kf.rotation).is_finite());
+    }
+}
+
+#[test]
+fn ffi_invalid_handles_and_non_finite_inputs_are_safe() {
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let bad_handle = crate::BodyHandle(0xFFFF_FFFE);
+    assert!(world.get_body_transform(bad_handle).is_err());
+    assert!(world
+        .set_body_transform(bad_handle, Vec3::NAN, Quat::IDENTITY)
+        .is_err());
+    assert!(world
+        .add_rigid_body(&RigidBodyConfig {
+            position: Vec3::INFINITY,
+            ..Default::default()
+        })
+        .is_err());
+    // Zero/negative dimensions and mass clamp cleanly instead of panicking.
+    let clamped = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Capsule {
+                radius: -1.0,
+                half_height: 0.0,
+            },
+            mass: -5.0,
+            ..Default::default()
+        })
+        .unwrap();
+    world.step_single();
+    let (pos, rot) = world.get_body_transform(clamped).unwrap();
+    assert!(pos.is_finite() && rot.is_finite());
+}

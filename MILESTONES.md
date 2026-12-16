@@ -29,10 +29,10 @@
 ## Milestone M3 — Jolt Physics Integration (`mmn-physics`)
 - **Goal**: Deterministic Jolt Physics FFI backend replacing MMD's Bullet 2.x, supporting all PMX rigid body modes, collision groups, 6-DOF spring joints, and bake-to-VMD.
 - **Check & Recheck Gate**:
-  - [ ] C-API bridge compiles cleanly on Windows MSVC against `vendor/joltphysics`.
-  - [ ] Determinism test: two identical 300-frame simulations produce bit-identical bone transforms.
-  - [ ] Stability test: high-velocity dance motion (hair/skirt chains) produces zero NaN transforms and zero joint explosion.
-  - [ ] `mmn physics bake` writes a valid `.vmd` playable in both MikuMikuNEXT and legacy MMD.
+  - [x] C-API bridge compiles cleanly on Windows MSVC against `vendor/joltphysics`.
+  - [x] Determinism test: two identical 300-frame simulations produce bit-identical bone transforms.
+  - [x] Stability test: high-velocity dance motion (hair/skirt chains) produces zero NaN transforms and zero joint explosion.
+  - [x] `mmn physics bake` writes a valid `.vmd` playable in both MikuMikuNEXT and legacy MMD.
 
 ## Milestone M4 — Built-In Raycast Pipeline & Ray-MMD Compatibility (`mmn-render`)
 - **Goal**: Full deferred PBR + anime/NPR Raycast pipeline in WGSL + compatibility importer for `ray.conf`, `ray_advanced.conf`, `LightingController.pmx`, `FogController.pmx`, and `material_*.fx`.
