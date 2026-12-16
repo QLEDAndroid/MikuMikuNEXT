@@ -181,8 +181,7 @@ impl MorphEvalTarget {
 pub fn evaluate_morphs(morphs: &[MorphDef], weights: &[f32], target: &mut MorphEvalTarget) {
     target.clear_morph_accumulators();
     let count = morphs.len().min(weights.len());
-    for i in 0..count {
-        let w = weights[i];
+    for (i, &w) in weights.iter().enumerate().take(count) {
         if w != 0.0 {
             apply_morph_recursive(morphs, i, w, 0, target);
         }
