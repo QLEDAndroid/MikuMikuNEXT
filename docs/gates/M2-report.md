@@ -2,19 +2,19 @@
 
 - **Date**: 2026-12-16
 - **Agent**: Antigravity
-- **Commit / Branch**: `6c1d72a` / `milestone/m2`
-- **CI Run**: [#49809548578](https://github.com/QLEDAndroid/MikuMikuNEXT/actions/runs/49809548578) (Windows x64)
+- **Commit / Branch**: `c3ada2c` / `milestone/m2`
+- **CI Run**: [#49812766135](https://github.com/QLEDAndroid/MikuMikuNEXT/actions/runs/49812766135) (Windows x64)
 - **Pre-Release**: `m2-dev` (`mikumikunext.exe`, `mmn.exe`)
 
 ## 1. Automated Gate Checks (`.\scripts\ci-gate.ps1`)
 - [x] `cargo fmt --all -- --check` — PASS
 - [x] `cargo clippy --workspace --all-targets -- -D warnings` — PASS
-- [x] `cargo test --workspace` — PASS (`89` passed, `0` failed: `20` `mmn-core`, `66` `mmn-formats`, `3` `mmn-render`)
+- [x] `cargo test --workspace` — PASS (`90` passed, `0` failed: `20` `mmn-core`, `66` `mmn-formats`, `4` `mmn-render`)
 - [x] `cargo build --release -p mikumikunext -p mmn-cli` + `gh release` upload to `m2-dev` — PASS
 
 ## 2. Milestone-Specific Exit Criteria (from `MILESTONES.md`)
 - [x] Real-time GPU skinning + vertex morph compute pass (`skin_morph.wgsl` + `toon.wgsl` in `crates/mmn-render/`) — PASS (`wgpu` 24.0 DX12/Vulkan + `winit` 0.30 desktop viewport in `apps/mikumikunext/`)
-- [x] Headless `mmn snapshot` produces deterministic PNGs (`crates/mmn-cli/src/main.rs` + `headless_rigged_quad_renders_png_without_validation_errors` in `crates/mmn-render/src/lib.rs`) — PASS
+- [x] Headless `mmn snapshot` produces deterministic PNGs (`crates/mmn-cli/src/main.rs` supports `.pmx` + `.pmd` + magic fallback; `headless_rigged_quad_renders_png_without_validation_errors` and `headless_pmd_model_renders_png_without_validation_errors` in `crates/mmn-render/src/lib.rs`) — PASS
 - [x] Zero `wgpu` validation errors or memory leaks across 100 model load/unload cycles (`hundred_cycle_load_unload_has_no_validation_errors` + `edge_cases_empty_non64_zeroweight_missing_tex` in `crates/mmn-render/src/lib.rs`) — PASS
 
 ## 3. Quality & Audit Recheck
@@ -25,5 +25,5 @@
 - [x] `vendor/` directory remains unmodified in commits (`git diff` scoped to `crates/`, `apps/`, `.github/`, `docs/`, `MILESTONES.md`).
 
 ## 4. Sign-Off
-- **Status**: `APPROVED (CI #49809548578 GREEN; awaiting Headmaster DONE:)`
+- **Status**: `APPROVED (CI #49812766135 GREEN; awaiting Headmaster DONE:)`
 - **Next Milestone**: `M3 — Jolt Physics Integration (mmn-physics)`
