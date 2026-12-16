@@ -6,6 +6,7 @@
 pub mod encoding;
 pub mod error;
 pub mod pmd;
+pub mod pmm;
 pub mod pmx;
 pub mod reader;
 pub mod vmd;

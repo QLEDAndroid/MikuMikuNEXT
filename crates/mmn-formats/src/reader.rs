@@ -41,6 +41,7 @@ pub struct Limits {
     pub max_soft_bodies: usize,
     pub max_anchors: usize,
     pub max_pins: usize,
+    pub max_models: usize,
 }
 
 impl Default for Limits {
@@ -64,6 +65,7 @@ impl Default for Limits {
             max_soft_bodies: 4_096,
             max_anchors: 65_536,
             max_pins: 65_536,
+            max_models: 256,
         }
     }
 }

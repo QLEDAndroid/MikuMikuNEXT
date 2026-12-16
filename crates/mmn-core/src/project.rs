@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Root metadata for native `.mmnx` project files.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMetadata {
     pub schema_version: u32,
     pub title: String,
