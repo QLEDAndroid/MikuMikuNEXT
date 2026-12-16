@@ -180,19 +180,21 @@ fn build_pmx_skeleton(model: &pmx::PmxModel) -> Result<Skeleton> {
         .bones
         .iter()
         .map(|b| {
-            let inherit = b.inherit.map(|inh| BoneInherit {
-                parent: inh.parent as usize,
-                weight: inh.weight,
-                rotate: (b.flags & pmx::BONE_FLAG_INHERIT_ROTATION) != 0,
-                translate: (b.flags & pmx::BONE_FLAG_INHERIT_TRANSLATION) != 0,
-                local: (b.flags & pmx::BONE_FLAG_LOCAL_INHERIT) != 0,
+            let inherit = b.inherit.and_then(|inh| {
+                inh.parent.map(|p| BoneInherit {
+                    parent: p as usize,
+                    weight: inh.weight,
+                    rotate: (b.flags & pmx::bone_flags::INHERIT_ROTATION) != 0,
+                    translate: (b.flags & pmx::bone_flags::INHERIT_TRANSLATION) != 0,
+                    local: (b.flags & pmx::bone_flags::LOCAL_INHERIT) != 0,
+                })
             });
             BoneDef {
                 name: b.name_local.clone(),
                 parent: b.parent.map(|p| p as usize),
                 bind_position: Vec3::from_array(b.position),
-                deform_layer: b.deform_layer,
-                deform_after_physics: (b.flags & pmx::BONE_FLAG_AFTER_PHYSICS) != 0,
+                deform_layer: b.layer,
+                deform_after_physics: b.deform_after_physics(),
                 inherit,
             }
         })
