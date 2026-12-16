@@ -9,7 +9,7 @@ use encoding_rs::SHIFT_JIS;
 /// Decodes Shift-JIS bytes, replacing invalid sequences (MMD assets are not
 /// guaranteed to be valid).
 pub fn decode_shift_jis(bytes: &[u8]) -> String {
-    let (text, _, _) = SHIFT_JIS.decode_without_bom_handling(bytes);
+    let (text, _) = SHIFT_JIS.decode_without_bom_handling(bytes);
     text.into_owned()
 }
 
