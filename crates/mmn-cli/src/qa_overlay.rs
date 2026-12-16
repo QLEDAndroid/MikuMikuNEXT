@@ -155,14 +155,7 @@ struct Canvas<'a> {
     height: u32,
 }
 
-fn draw_frame_chart(
-    c: &mut Canvas<'_>,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    samples: &[f64],
-) {
+fn draw_frame_chart(c: &mut Canvas<'_>, x: i32, y: i32, w: i32, h: i32, samples: &[f64]) {
     fill_rect(c, x, y, w, h, CHART_BG);
     stroke_rect(c, x, y, w, h, BORDER_CARD);
 
