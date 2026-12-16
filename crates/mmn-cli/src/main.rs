@@ -15,7 +15,7 @@ use mmn_core::{
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{
-    bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsConfig, PhysicsWorld, PmxPhysicsRig,
+    bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig,
 };
 use mmn_render::{wgpu, MmdRenderer, OrbitCamera, RenderContext, RenderScene};
 use serde::Serialize;
