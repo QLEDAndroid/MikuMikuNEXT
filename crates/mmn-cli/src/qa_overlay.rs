@@ -81,16 +81,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         "MODEL: {model_short}  FRAME {:04}/{:04}",
         t.frame, t.total_frames
     );
-    draw_text_clipped(
-        rgba,
-        width,
-        height,
-        tx,
-        ty,
-        &line1,
-        TEXT_PRIMARY,
-        max_chars,
-    );
+    draw_text_clipped(rgba, width, height, tx, ty, &line1, TEXT_PRIMARY, max_chars);
     ty += line_step;
 
     // Line 2: GPU Adapter + Resolution/MSAA
@@ -106,16 +97,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         "FPS: {:5.1} (INST {:5.1})  TOT: {:5.1}ms (P95 {:5.1})",
         t.avg_fps, t.instant_fps, t.total_ms_avg, t.total_ms_p95
     );
-    draw_text_clipped(
-        rgba,
-        width,
-        height,
-        tx,
-        ty,
-        &line3,
-        TEXT_PRIMARY,
-        max_chars,
-    );
+    draw_text_clipped(rgba, width, height, tx, ty, &line3, TEXT_PRIMARY, max_chars);
     ty += line_step;
 
     // Line 4: Breakdown
@@ -169,10 +151,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     } else {
         COLOR_RED
     };
-    let line6 = format!(
-        "NAN: {}  EXPLODED: {}",
-        t.nan_count, t.exploded_frames
-    );
+    let line6 = format!("NAN: {}  EXPLODED: {}", t.nan_count, t.exploded_frames);
     draw_text_clipped(rgba, width, height, tx, ty, &line6, nan_color, max_chars);
     ty += line_step + 2;
 
@@ -180,7 +159,16 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     let chart_h = (card_y + card_h - 6 - ty).max(0);
     let chart_w = (card_w - 12).max(0);
     if chart_h >= 12 && chart_w >= 60 {
-        draw_frame_chart(rgba, width, height, tx, ty, chart_w, chart_h, t.recent_frame_ms);
+        draw_frame_chart(
+            rgba,
+            width,
+            height,
+            tx,
+            ty,
+            chart_w,
+            chart_h,
+            t.recent_frame_ms,
+        );
     }
 }
 
@@ -213,7 +201,10 @@ fn draw_frame_chart(
     let max_ms = slice
         .iter()
         .copied()
-        .fold(40.0f64, |acc, v| if v.is_finite() { acc.max(v) } else { acc })
+        .fold(
+            40.0f64,
+            |acc, v| if v.is_finite() { acc.max(v) } else { acc },
+        )
         .min(250.0);
 
     // Reference lines: 16.6ms (60 FPS) and 33.3ms (30 FPS)
@@ -321,7 +312,16 @@ fn blend_pixel(rgba: &mut [u8], width: u32, height: u32, x: i32, y: i32, src: Rg
     rgba[idx + 3] = 255;
 }
 
-fn fill_rect(rgba: &mut [u8], width: u32, height: u32, x: i32, y: i32, w: i32, h: i32, color: Rgba) {
+fn fill_rect(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: Rgba,
+) {
     let x0 = x.max(0);
     let y0 = y.max(0);
     let x1 = (x + w).min(width as i32);
@@ -333,7 +333,16 @@ fn fill_rect(rgba: &mut [u8], width: u32, height: u32, x: i32, y: i32, w: i32, h
     }
 }
 
-fn stroke_rect(rgba: &mut [u8], width: u32, height: u32, x: i32, y: i32, w: i32, h: i32, color: Rgba) {
+fn stroke_rect(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: Rgba,
+) {
     if w <= 0 || h <= 0 {
         return;
     }

@@ -543,23 +543,8 @@ fn run_qa(
         }
         match Command::new("ffmpeg")
             .args([
-                "-y",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-s",
-                "512x512",
-                "-r",
-                "30",
-                "-i",
-                "-",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-crf",
-                "20",
+                "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "512x512", "-r", "30", "-i", "-",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
             ])
             .arg(vpath)
             .stdin(Stdio::piped())
@@ -638,12 +623,8 @@ fn run_qa(
                 let p95_ms = sorted.get(p95_idx).copied().unwrap_or(avg_ms);
                 let recent_start = sorted.len().saturating_sub(60);
                 let _ = recent_start;
-                let mut recent_slice: Vec<f64> = total_ms_samples
-                    .iter()
-                    .rev()
-                    .take(59)
-                    .copied()
-                    .collect();
+                let mut recent_slice: Vec<f64> =
+                    total_ms_samples.iter().rev().take(59).copied().collect();
                 recent_slice.reverse();
                 recent_slice.push(inst_total);
 
@@ -679,7 +660,9 @@ fn run_qa(
             if let Some(child) = ffmpeg_child.as_mut() {
                 if let Some(stdin) = child.stdin.as_mut() {
                     if let Err(e) = stdin.write_all(img.as_raw()) {
-                        eprintln!("Warning: ffmpeg stdin write failed ({e}); stopping video capture.");
+                        eprintln!(
+                            "Warning: ffmpeg stdin write failed ({e}); stopping video capture."
+                        );
                         ffmpeg_child = None;
                     }
                 }
