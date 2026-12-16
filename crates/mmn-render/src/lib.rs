@@ -15,8 +15,12 @@ use serde::{Deserialize, Serialize};
 
 pub use camera::OrbitCamera;
 pub use context::{RenderContext, RenderError};
+pub use glam;
+pub use image;
+pub use pollster;
 pub use renderer::{GpuScene, MmdRenderer};
 pub use scene::{BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
+pub use wgpu;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToneMapMode {
@@ -166,5 +170,77 @@ mod tests {
         img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
             .expect("encode PNG");
         assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn hundred_cycle_load_unload_has_no_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        for i in 0..100 {
+            let mut scene = RenderScene::placeholder_scene();
+            scene.morph_deltas[0] = [0.0, (i % 5) as f32 * 0.05, 0.0, 0.0];
+            let gpu_scene = renderer.upload_scene(&ctx, &scene);
+            let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+            let img = renderer
+                .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
+                .expect("render cycle");
+            assert_eq!(img.dimensions(), (64, 64));
+            drop(gpu_scene);
+        }
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error across 100 cycles: {validation_err:?}"
+        );
+    }
+
+    #[test]
+    fn edge_cases_empty_non64_zeroweight_missing_tex() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        // 1. Empty mesh (0 vertices, 0 indices, 0 materials)
+        let empty = RenderScene {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            materials: Vec::new(),
+            bone_matrices: Vec::new(),
+            morph_deltas: Vec::new(),
+            bounds_min: Vec3::ZERO,
+            bounds_max: Vec3::ONE,
+        };
+        let gpu_empty = renderer.upload_scene(&ctx, &empty);
+        let cam = OrbitCamera::default();
+        let img_empty = renderer
+            .render_to_image(&ctx, &gpu_empty, &cam, 32, 32)
+            .expect("empty render");
+        assert_eq!(img_empty.dimensions(), (32, 32));
+
+        // 2. Non-multiple-of-64 vertices (5), zero-weight vertex, missing texture fallback
+        let mut non64 = RenderScene::placeholder_scene();
+        non64.vertices.push(BaseVertex {
+            pos_edge: [0.0, 1.0, 0.0, 1.0],
+            normal_pad: [0.0, 0.0, -1.0, 0.0],
+            uv_pad: [0.5, 0.5, 0.0, 0.0],
+            joints: [999, 0, 0, 0],
+            weights: [0.0; 4],
+        });
+        non64.morph_deltas.push([0.0; 4]);
+        non64.materials[0].texture_path = Some("nonexistent_missing_tex_12345.png".into());
+        let gpu_non64 = renderer.upload_scene(&ctx, &non64);
+        let img_non64 = renderer
+            .render_to_image(&ctx, &gpu_non64, &cam, 32, 32)
+            .expect("non-64 render");
+        assert_eq!(img_non64.dimensions(), (32, 32));
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error in edge cases: {validation_err:?}"
+        );
     }
 }

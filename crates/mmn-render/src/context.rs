@@ -77,4 +77,93 @@ impl RenderContext {
             queue,
         })
     }
+
+    /// Creates a `wgpu` context paired with a window surface (`DX12 | VULKAN`).
+    pub fn new_for_surface<'a>(
+        target: impl Into<wgpu::SurfaceTarget<'a>>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Self, wgpu::Surface<'a>, wgpu::SurfaceConfiguration), RenderError> {
+        let flags = if cfg!(debug_assertions) {
+            wgpu::InstanceFlags::VALIDATION
+        } else {
+            wgpu::InstanceFlags::default()
+        };
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+            flags,
+            ..Default::default()
+        });
+        let surface = instance
+            .create_surface(target)
+            .map_err(|_| RenderError::NoAdapter)?;
+
+        let adapter = pollster::block_on(async {
+            let hw = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: false,
+                })
+                .await;
+            if let Some(a) = hw {
+                Some(a)
+            } else {
+                instance
+                    .request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::LowPower,
+                        compatible_surface: Some(&surface),
+                        force_fallback_adapter: true,
+                    })
+                    .await
+            }
+        })
+        .ok_or(RenderError::NoAdapter)?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("mmn-render-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::default(),
+            },
+            None,
+        ))?;
+
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .or_else(|| caps.formats.first().copied())
+            .ok_or(RenderError::NoAdapter)?;
+        let alpha_mode = caps
+            .alpha_modes
+            .first()
+            .copied()
+            .ok_or(RenderError::NoAdapter)?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+
+        Ok((
+            Self {
+                instance,
+                adapter,
+                device,
+                queue,
+            },
+            surface,
+            config,
+        ))
+    }
 }

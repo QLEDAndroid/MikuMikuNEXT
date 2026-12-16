@@ -342,8 +342,13 @@ impl MmdRenderer {
 
         let mut tex_cache: HashMap<PathBuf, wgpu::TextureView> = HashMap::new();
         let mut materials = Vec::with_capacity(scene.materials.len());
+        let total_indices = scene.indices.len() as u32;
 
         for mat in &scene.materials {
+            let clamped_offset = mat.index_offset.min(total_indices);
+            let clamped_count = mat
+                .index_count
+                .min(total_indices.saturating_sub(clamped_offset));
             let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mmn-material-uniform"),
                 contents: bytemuck::bytes_of(&mat.to_uniform()),
@@ -397,8 +402,8 @@ impl MmdRenderer {
                 bind_group,
                 double_sided: mat.double_sided,
                 draw_edge: mat.draw_edge,
-                index_offset: mat.index_offset,
-                index_count: mat.index_count,
+                index_offset: clamped_offset,
+                index_count: clamped_count,
             });
         }
 
@@ -452,9 +457,10 @@ impl MmdRenderer {
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.12,
-                        g: 0.13,
-                        b: 0.16,
+                        // #14161A studio background in linear space
+                        r: 0.0070,
+                        g: 0.0086,
+                        b: 0.0116,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -610,7 +616,7 @@ impl MmdRenderer {
         readback_buf.unmap();
 
         let img = RgbaImage::from_raw(width, height, pixels)
-            .expect("pixel buffer size matches width*height*4");
+            .ok_or(RenderError::InvalidDimensions(width, height))?;
         Ok(img)
     }
 }
@@ -762,7 +768,8 @@ fn load_texture_cached(
     }
     let img = image::open(path).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
-    if w == 0 || h == 0 {
+    let max_dim = device.limits().max_texture_dimension_2d;
+    if w == 0 || h == 0 || w > max_dim || h > max_dim {
         return None;
     }
     let view = upload_rgba_texture(device, queue, w, h, img.as_raw());

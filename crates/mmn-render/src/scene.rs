@@ -181,6 +181,65 @@ impl RenderScene {
         scene
     }
 
+    /// Fallback ground-grid / placeholder quad scene when no `--model` is supplied.
+    pub fn placeholder_scene() -> Self {
+        let vertices = vec![
+            BaseVertex {
+                pos_edge: [-8.0, 0.0, -8.0, 1.0],
+                normal_pad: [0.0, 1.0, 0.0, 0.0],
+                uv_pad: [0.0, 0.0, 0.0, 0.0],
+                joints: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [-8.0, 0.0, 8.0, 1.0],
+                normal_pad: [0.0, 1.0, 0.0, 0.0],
+                uv_pad: [0.0, 1.0, 0.0, 0.0],
+                joints: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [8.0, 0.0, 8.0, 1.0],
+                normal_pad: [0.0, 1.0, 0.0, 0.0],
+                uv_pad: [1.0, 1.0, 0.0, 0.0],
+                joints: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [8.0, 0.0, -8.0, 1.0],
+                normal_pad: [0.0, 1.0, 0.0, 0.0],
+                uv_pad: [1.0, 0.0, 0.0, 0.0],
+                joints: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+        ];
+        Self {
+            vertices,
+            indices: vec![0, 1, 2, 0, 2, 3],
+            materials: vec![RenderMaterial {
+                diffuse: [0.22, 0.25, 0.30, 1.0],
+                specular: [0.1, 0.1, 0.1],
+                specularity: 8.0,
+                ambient: [0.5, 0.5, 0.55],
+                edge_color: [0.1, 0.7, 0.75, 1.0],
+                edge_scale: 0.5,
+                double_sided: true,
+                draw_edge: true,
+                index_offset: 0,
+                index_count: 6,
+                texture_path: None,
+                toon_path: None,
+                internal_toon: None,
+                sphere_path: None,
+                environment_mode: 0,
+            }],
+            bone_matrices: vec![Mat4::IDENTITY.to_cols_array_2d()],
+            morph_deltas: vec![[0.0; 4]; 4],
+            bounds_min: Vec3::new(-8.0, 0.0, -8.0),
+            bounds_max: Vec3::new(8.0, 10.0, 8.0),
+        }
+    }
+
     pub fn update_skeleton(&mut self, skeleton: &SkeletonState) {
         if skeleton.skin_matrices.is_empty() {
             self.bone_matrices = vec![Mat4::IDENTITY.to_cols_array_2d()];
