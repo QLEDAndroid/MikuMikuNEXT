@@ -43,8 +43,11 @@ struct GpuViewport {
     gpu_scene: GpuScene,
 }
 
+type BoneKey = (u32, Vec3, Quat);
+type IndexedBoneTrack = (usize, Vec<BoneKey>);
+
 struct IndexedMotion {
-    bone_tracks: Vec<(usize, Vec<(u32, Vec3, Quat)>)>,
+    bone_tracks: Vec<IndexedBoneTrack>,
     morph_tracks: Vec<(usize, Vec<(u32, f32)>)>,
     max_frame: u32,
 }
@@ -645,7 +648,7 @@ fn load_indexed_motion(
         })
         .unwrap_or_default();
 
-    let mut bone_grouped: HashMap<usize, Vec<(u32, Vec3, Quat)>> = HashMap::new();
+    let mut bone_grouped: HashMap<usize, Vec<BoneKey>> = HashMap::new();
     let mut max_frame = 0u32;
     for kf in &vmd_model.bone_frames {
         max_frame = max_frame.max(kf.frame);
@@ -664,7 +667,7 @@ fn load_indexed_motion(
             .or_default()
             .push((kf.frame, pos, rot));
     }
-    let mut bone_tracks: Vec<(usize, Vec<(u32, Vec3, Quat)>)> = bone_grouped
+    let mut bone_tracks: Vec<IndexedBoneTrack> = bone_grouped
         .into_iter()
         .map(|(idx, mut keys)| {
             keys.sort_by_key(|(f, _, _)| *f);
@@ -700,11 +703,7 @@ fn load_indexed_motion(
     }))
 }
 
-fn sample_indexed_bones(
-    tracks: &[(usize, Vec<(u32, Vec3, Quat)>)],
-    frame: f32,
-    out: &mut [BonePose],
-) {
+fn sample_indexed_bones(tracks: &[IndexedBoneTrack], frame: f32, out: &mut [BonePose]) {
     for (bone_idx, keys) in tracks {
         if *bone_idx >= out.len() || keys.is_empty() {
             continue;
