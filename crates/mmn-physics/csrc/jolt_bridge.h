@@ -52,6 +52,11 @@ typedef struct MmnJoltJointDesc {
 MmnJoltWorld *mmn_jolt_world_create(float gravity_y);
 void mmn_jolt_world_destroy(MmnJoltWorld *world);
 void mmn_jolt_world_set_gravity(MmnJoltWorld *world, float gravity_y);
+void mmn_jolt_world_set_solver_iterations(
+    MmnJoltWorld *world,
+    int32_t velocity_steps,
+    int32_t position_steps
+);
 
 bool mmn_jolt_world_add_body(
     MmnJoltWorld *world,

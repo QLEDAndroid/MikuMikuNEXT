@@ -54,6 +54,11 @@ extern "C" {
     pub fn mmn_jolt_world_create(gravity_y: f32) -> *mut MmnJoltWorld;
     pub fn mmn_jolt_world_destroy(world: *mut MmnJoltWorld);
     pub fn mmn_jolt_world_set_gravity(world: *mut MmnJoltWorld, gravity_y: f32);
+    pub fn mmn_jolt_world_set_solver_iterations(
+        world: *mut MmnJoltWorld,
+        velocity_steps: i32,
+        position_steps: i32,
+    );
 
     pub fn mmn_jolt_world_add_body(
         world: *mut MmnJoltWorld,

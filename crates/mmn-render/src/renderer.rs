@@ -435,7 +435,7 @@ impl MmdRenderer {
         let cam_uniform = CameraUniform {
             view_proj: camera.view_proj().to_cols_array_2d(),
             view: camera.view_matrix().to_cols_array_2d(),
-            eye_edge: [eye.x, eye.y, eye.z, 0.0012],
+            eye_edge: [eye.x, eye.y, eye.z, 0.00048],
             light_dir_pad: [light_dir.x, light_dir.y, light_dir.z, 0.0],
         };
         queue.write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&cam_uniform));
@@ -711,7 +711,7 @@ fn create_solid_texture(
 fn create_default_toon_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let mut data = Vec::with_capacity(16 * 4);
     for y in 0..16 {
-        let v = if y < 8 { 255 } else { 170 };
+        let v = if y < 8 { 255 } else { 210 };
         data.extend_from_slice(&[v, v, v, 255]);
     }
     upload_rgba_texture(device, queue, 1, 16, &data)

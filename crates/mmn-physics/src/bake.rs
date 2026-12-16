@@ -82,6 +82,7 @@ where
         enable_soft_body: false,
     };
     let mut world = JoltPhysicsWorld::new(phys_cfg)?;
+    world.set_solver_iterations(12, 8);
     let rig = PmxPhysicsRig::from_pmx(&mut world, pmx_bodies, pmx_joints, skeleton)?;
 
     let substeps_per_frame = (phys_cfg.fixed_timestep_hz / 30).max(1);

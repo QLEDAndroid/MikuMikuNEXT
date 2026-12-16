@@ -847,3 +847,110 @@ fn bake_physics_to_vmd_preserves_input_motion() {
         .collect();
     assert_eq!(hair_frames.len(), 10);
 }
+
+#[test]
+fn spinning_dancing_root_dynamic_and_dynamic_bone_pos_chains_stay_bounded() {
+    let mut bones = vec![BoneDef::new("waist", None, Vec3::new(0.0, 10.0, 0.0))];
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "waist_rb".into(),
+        name_universal: "waist_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xFFFC,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.6, 0.0, 0.0],
+        position: [0.0, 10.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.1,
+        angular_damping: 0.1,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0,
+    }];
+    let mut pmx_joints = Vec::new();
+
+    // Chain A: 3 Dynamic (mode 1) links; Chain B: 3 DynamicBonePos (mode 2) links.
+    for (chain_idx, (x_off, mode)) in [(-1.0f32, 1u8), (1.0f32, 2u8)].iter().enumerate() {
+        let mut parent_bone = 0usize;
+        let mut parent_rb = 0usize;
+        for link in 0..3usize {
+            let y = 9.0 - link as f32 * 1.2;
+            let bone_idx = bones.len();
+            let rb_idx = pmx_bodies.len();
+            bones.push(BoneDef::new(
+                format!("skirt_{chain_idx}_{link}"),
+                Some(parent_bone),
+                Vec3::new(*x_off, y + 0.6, 0.0),
+            ));
+            pmx_bodies.push(PmxRigidBody {
+                name_local: format!("skirt_{chain_idx}_{link}_rb"),
+                name_universal: format!("skirt_{chain_idx}_{link}_rb"),
+                bone: Some(bone_idx as u32),
+                group: 1,
+                non_collision_mask: 0xFFFC,
+                shape: RIGID_BODY_SHAPE_BOX,
+                size: [0.3, 0.6, 0.3],
+                position: [*x_off, y, 0.0],
+                rotation: [0.0; 3],
+                mass: 0.5,
+                linear_damping: 0.2,
+                angular_damping: 0.2,
+                restitution: 0.0,
+                friction: 0.5,
+                mode: *mode,
+            });
+            pmx_joints.push(PmxJoint {
+                name_local: format!("skirt_{chain_idx}_{link}_j"),
+                name_universal: format!("skirt_{chain_idx}_{link}_j"),
+                joint_type: 0,
+                rigid_body_a: parent_rb as u32,
+                rigid_body_b: rb_idx as u32,
+                position: [*x_off, y + 0.6, 0.0],
+                rotation: [0.0; 3],
+                position_min: [0.0; 3],
+                position_max: [0.0; 3],
+                rotation_min: [-0.7, -0.4, -0.7],
+                rotation_max: [0.7, 0.4, 0.7],
+                position_spring: [0.0; 3],
+                rotation_spring: [100.0; 3], // Extreme PMX spring value -> must clamp cleanly
+            });
+            parent_bone = bone_idx;
+            parent_rb = rb_idx;
+        }
+    }
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+
+    let mut poses = vec![BonePose::default(); skeleton.len()];
+    let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
+    rig.reset_to_pose(&mut world, &state);
+
+    for frame in 0..300u32 {
+        let t = frame as f32 / 30.0;
+        poses[0].translation = Vec3::new((t * 5.0).sin() * 3.0, (t * 6.0).sin() * 0.8, 0.0);
+        poses[0].rotation = Quat::from_rotation_y(t * 4.0);
+        skeleton.evaluate_fk_into(&poses, &mut state, false).unwrap();
+
+        rig.sync_before_physics(&mut world, &state);
+        for _ in 0..2 {
+            world.step_single();
+        }
+        rig.sync_after_physics(&world, &skeleton, &mut state);
+
+        let root_pos = state.world_position(0);
+        for (i, wm) in state.world_matrices.iter().enumerate() {
+            assert!(
+                wm.is_finite(),
+                "non-finite transform at frame {frame} bone {i}"
+            );
+            let dist = (wm.w_axis.truncate() - root_pos).length();
+            assert!(
+                dist < 8.0,
+                "bone {i} exploded/stretched at frame {frame}: dist={dist}"
+            );
+        }
+    }
+}

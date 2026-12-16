@@ -43,9 +43,9 @@ struct GpuViewport {
     gpu_scene: GpuScene,
 }
 
-struct MotionData {
-    bone_tracks: HashMap<String, Vec<(u32, Vec3, Quat)>>,
-    morph_tracks: HashMap<String, Vec<(u32, f32)>>,
+struct IndexedMotion {
+    bone_tracks: Vec<(usize, Vec<(u32, Vec3, Quat)>)>,
+    morph_tracks: Vec<(usize, Vec<(u32, f32)>)>,
     max_frame: u32,
 }
 
@@ -68,11 +68,16 @@ struct App {
     ik_chains: Vec<IkChain>,
     physics_world: Option<JoltPhysicsWorld>,
     physics_rig: Option<PmxPhysicsRig>,
-    motion: Option<MotionData>,
+    motion: Option<IndexedMotion>,
+    poses_buf: Vec<BonePose>,
+    morph_weights_buf: Vec<f32>,
     physics_enabled: bool,
     playing: bool,
     current_frame: f32,
     last_tick: Option<Instant>,
+    fps_timer: f32,
+    fps_frames: u32,
+    current_fps: u32,
     camera: OrbitCamera,
     default_camera: OrbitCamera,
     viewport: Option<GpuViewport>,
@@ -83,7 +88,7 @@ struct App {
 }
 
 impl App {
-    fn new(loaded: LoadedModel, motion: Option<MotionData>, physics_enabled: bool) -> Self {
+    fn new(loaded: LoadedModel, motion: Option<IndexedMotion>, physics_enabled: bool) -> Self {
         let aspect = 1280.0 / 720.0;
         let camera = if loaded.has_model {
             OrbitCamera {
@@ -93,6 +98,8 @@ impl App {
         } else {
             OrbitCamera::frame_bounds(loaded.scene.bounds_min, loaded.scene.bounds_max, aspect)
         };
+        let bone_len = loaded.skeleton.as_ref().map_or(0, Skeleton::len);
+        let morph_len = loaded.pmx_model.as_ref().map_or(0, |m| m.morphs.len());
         let playing = motion.is_some();
         Self {
             scene: loaded.scene,
@@ -103,10 +110,15 @@ impl App {
             physics_world: loaded.physics_world,
             physics_rig: loaded.physics_rig,
             motion,
+            poses_buf: vec![BonePose::default(); bone_len],
+            morph_weights_buf: vec![0.0; morph_len],
             physics_enabled,
             playing,
             current_frame: 0.0,
             last_tick: None,
+            fps_timer: 0.0,
+            fps_frames: 0,
+            current_fps: 0,
             camera,
             default_camera: camera,
             viewport: None,
@@ -115,6 +127,18 @@ impl App {
             modifiers: ModifiersState::empty(),
             last_cursor: None,
         }
+    }
+
+    fn update_window_title(&self) {
+        let Some(vp) = &self.viewport else {
+            return;
+        };
+        let phys_label = if self.physics_enabled { "ON" } else { "OFF" };
+        let frame_num = self.current_frame.round() as u32;
+        vp.window.set_title(&format!(
+            "MikuMikuNEXT — {} FPS | Frame {} | Physics {}",
+            self.current_fps, frame_num, phys_label
+        ));
     }
 
     fn evaluate_and_step(&mut self, dt: f32) {
@@ -131,34 +155,37 @@ impl App {
             }
         }
 
-        let poses = match (&self.pmx_model, &self.motion) {
-            (Some(pmx), Some(m)) => {
-                sample_bone_poses(&pmx.bones, &m.bone_tracks, self.current_frame)
-            }
-            _ => vec![BonePose::default(); skeleton.len()],
-        };
+        if let Some(m) = &self.motion {
+            sample_indexed_bones(&m.bone_tracks, self.current_frame, &mut self.poses_buf);
+            sample_indexed_morphs(
+                &m.morph_tracks,
+                self.current_frame,
+                &mut self.morph_weights_buf,
+            );
+        } else {
+            self.poses_buf.fill(BonePose::default());
+        }
 
         if self.physics_enabled {
             if let (Some(world), Some(rig)) = (&mut self.physics_world, &self.physics_rig) {
-                let _ = skeleton.evaluate_fk_into(&poses, &mut self.skeleton_state, false);
+                let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, false);
                 solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
                 rig.sync_before_physics(world, &self.skeleton_state);
                 world.step(dt);
                 rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
             } else {
-                let _ = skeleton.evaluate_fk_into(&poses, &mut self.skeleton_state, true);
+                let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
                 solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
             }
         } else {
-            let _ = skeleton.evaluate_fk_into(&poses, &mut self.skeleton_state, true);
+            let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
             solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
         }
 
         self.scene.update_skeleton(&self.skeleton_state);
 
-        if let (Some(pmx), Some(m)) = (&self.pmx_model, &self.motion) {
-            let weights = sample_morph_weights(&pmx.morphs, &m.morph_tracks, self.current_frame);
-            self.scene.apply_vertex_morphs(pmx, &weights);
+        if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
+            self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
         }
 
         if let Some(vp) = &self.viewport {
@@ -169,24 +196,27 @@ impl App {
     fn reset_to_frame_zero(&mut self) {
         self.current_frame = 0.0;
         if let Some(skeleton) = &self.skeleton {
-            let poses = match (&self.pmx_model, &self.motion) {
-                (Some(pmx), Some(m)) => sample_bone_poses(&pmx.bones, &m.bone_tracks, 0.0),
-                _ => vec![BonePose::default(); skeleton.len()],
-            };
-            let _ = skeleton.evaluate_fk_into(&poses, &mut self.skeleton_state, true);
+            if let Some(m) = &self.motion {
+                sample_indexed_bones(&m.bone_tracks, 0.0, &mut self.poses_buf);
+                sample_indexed_morphs(&m.morph_tracks, 0.0, &mut self.morph_weights_buf);
+            } else {
+                self.poses_buf.fill(BonePose::default());
+                self.morph_weights_buf.fill(0.0);
+            }
+            let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
             solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
             if let (Some(world), Some(rig)) = (&mut self.physics_world, &self.physics_rig) {
                 rig.reset_to_pose(world, &self.skeleton_state);
             }
             self.scene.update_skeleton(&self.skeleton_state);
-            if let (Some(pmx), Some(m)) = (&self.pmx_model, &self.motion) {
-                let weights = sample_morph_weights(&pmx.morphs, &m.morph_tracks, 0.0);
-                self.scene.apply_vertex_morphs(pmx, &weights);
+            if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
+                self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
             }
             if let Some(vp) = &self.viewport {
                 vp.gpu_scene.update_pose(&vp.ctx.queue, &self.scene);
             }
         }
+        self.update_window_title();
     }
 }
 
@@ -238,6 +268,7 @@ impl ApplicationHandler for App {
             renderer,
             gpu_scene,
         });
+        self.update_window_title();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -320,6 +351,7 @@ impl ApplicationHandler for App {
                         PhysicalKey::Code(KeyCode::Space) => {
                             self.playing = !self.playing;
                             self.last_tick = Some(Instant::now());
+                            self.update_window_title();
                         }
                         PhysicalKey::Code(KeyCode::KeyP) => {
                             self.physics_enabled = !self.physics_enabled;
@@ -330,6 +362,7 @@ impl ApplicationHandler for App {
                                     rig.reset_to_pose(world, &self.skeleton_state);
                                 }
                             }
+                            self.update_window_title();
                         }
                         PhysicalKey::Code(KeyCode::Home) => {
                             self.reset_to_frame_zero();
@@ -348,6 +381,15 @@ impl ApplicationHandler for App {
                     .map(|prev| now.duration_since(prev).as_secs_f32().clamp(0.0, 0.1))
                     .unwrap_or(1.0 / 60.0);
                 self.last_tick = Some(now);
+
+                self.fps_timer += dt;
+                self.fps_frames += 1;
+                if self.fps_timer >= 0.25 {
+                    self.current_fps = (self.fps_frames as f32 / self.fps_timer).round() as u32;
+                    self.fps_timer = 0.0;
+                    self.fps_frames = 0;
+                    self.update_window_title();
+                }
 
                 if self.playing || (self.physics_enabled && self.physics_rig.is_some()) {
                     self.evaluate_and_step(dt);
@@ -571,7 +613,10 @@ fn load_model(model_path: Option<&Path>, enable_physics: bool) -> Result<LoadedM
     }
 }
 
-fn load_motion(motion_path: Option<&Path>) -> Result<Option<MotionData>> {
+fn load_indexed_motion(
+    motion_path: Option<&Path>,
+    pmx_model: Option<&pmx::PmxModel>,
+) -> Result<Option<IndexedMotion>> {
     let Some(path) = motion_path else {
         return Ok(None);
     };
@@ -580,10 +625,33 @@ fn load_motion(motion_path: Option<&Path>) -> Result<Option<MotionData>> {
     let vmd_model = vmd::parse(&bytes, &Limits::default())
         .with_context(|| format!("failed to parse VMD: {}", path.display()))?;
 
-    let mut bone_tracks: HashMap<String, Vec<(u32, Vec3, Quat)>> = HashMap::new();
+    let bone_lookup: HashMap<&str, usize> = pmx_model
+        .map(|m| {
+            m.bones
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (b.name_local.as_str(), i))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let morph_lookup: HashMap<&str, usize> = pmx_model
+        .map(|m| {
+            m.morphs
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.name_local.as_str(), i))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut bone_grouped: HashMap<usize, Vec<(u32, Vec3, Quat)>> = HashMap::new();
     let mut max_frame = 0u32;
     for kf in &vmd_model.bone_frames {
         max_frame = max_frame.max(kf.frame);
+        let Some(&bone_idx) = bone_lookup.get(kf.name.as_str()) else {
+            continue;
+        };
         let pos = Vec3::from_array(kf.position);
         let rot = Quat::from_array(kf.rotation);
         let rot = if rot.is_finite() && rot.length_squared() > 1e-12 {
@@ -591,113 +659,107 @@ fn load_motion(motion_path: Option<&Path>) -> Result<Option<MotionData>> {
         } else {
             Quat::IDENTITY
         };
-        bone_tracks
-            .entry(kf.name.clone())
+        bone_grouped
+            .entry(bone_idx)
             .or_default()
             .push((kf.frame, pos, rot));
     }
-    for keys in bone_tracks.values_mut() {
-        keys.sort_by_key(|(f, _, _)| *f);
-    }
+    let mut bone_tracks: Vec<(usize, Vec<(u32, Vec3, Quat)>)> = bone_grouped
+        .into_iter()
+        .map(|(idx, mut keys)| {
+            keys.sort_by_key(|(f, _, _)| *f);
+            (idx, keys)
+        })
+        .collect();
+    bone_tracks.sort_by_key(|(idx, _)| *idx);
 
-    let mut morph_tracks: HashMap<String, Vec<(u32, f32)>> = HashMap::new();
+    let mut morph_grouped: HashMap<usize, Vec<(u32, f32)>> = HashMap::new();
     for kf in &vmd_model.morph_frames {
         max_frame = max_frame.max(kf.frame);
-        morph_tracks
-            .entry(kf.name.clone())
+        let Some(&morph_idx) = morph_lookup.get(kf.name.as_str()) else {
+            continue;
+        };
+        morph_grouped
+            .entry(morph_idx)
             .or_default()
             .push((kf.frame, kf.weight));
     }
-    for keys in morph_tracks.values_mut() {
-        keys.sort_by_key(|(f, _)| *f);
-    }
+    let mut morph_tracks: Vec<(usize, Vec<(u32, f32)>)> = morph_grouped
+        .into_iter()
+        .map(|(idx, mut keys)| {
+            keys.sort_by_key(|(f, _)| *f);
+            (idx, keys)
+        })
+        .collect();
+    morph_tracks.sort_by_key(|(idx, _)| *idx);
 
-    Ok(Some(MotionData {
+    Ok(Some(IndexedMotion {
         bone_tracks,
         morph_tracks,
         max_frame,
     }))
 }
 
-fn sample_bone_poses(
-    bones: &[pmx::PmxBone],
-    tracks: &HashMap<String, Vec<(u32, Vec3, Quat)>>,
+fn sample_indexed_bones(
+    tracks: &[(usize, Vec<(u32, Vec3, Quat)>)],
     frame: f32,
-) -> Vec<BonePose> {
-    bones
-        .iter()
-        .map(|b| {
-            let Some(keys) = tracks.get(&b.name_local) else {
-                return BonePose::default();
-            };
-            if keys.is_empty() {
-                return BonePose::default();
-            }
-            let idx = keys.partition_point(|(f, _, _)| (*f as f32) <= frame);
-            let (translation, rotation) = if idx == 0 {
-                (keys[0].1, keys[0].2)
-            } else if idx >= keys.len() {
-                let last = keys[keys.len() - 1];
-                (last.1, last.2)
+    out: &mut [BonePose],
+) {
+    for (bone_idx, keys) in tracks {
+        if *bone_idx >= out.len() || keys.is_empty() {
+            continue;
+        }
+        let idx = keys.partition_point(|(f, _, _)| (*f as f32) <= frame);
+        let (translation, rotation) = if idx == 0 {
+            (keys[0].1, keys[0].2)
+        } else if idx >= keys.len() {
+            let last = keys[keys.len() - 1];
+            (last.1, last.2)
+        } else {
+            let (f0, p0, r0) = keys[idx - 1];
+            let (f1, p1, r1) = keys[idx];
+            let span = (f1 as f32) - (f0 as f32);
+            if span <= 1e-5 {
+                (p1, r1)
             } else {
-                let (f0, p0, r0) = keys[idx - 1];
-                let (f1, p1, r1) = keys[idx];
-                let span = (f1 as f32) - (f0 as f32);
-                if span <= 1e-5 {
-                    (p1, r1)
-                } else {
-                    let t = ((frame - f0 as f32) / span).clamp(0.0, 1.0);
-                    (p0.lerp(p1, t), r0.slerp(r1, t))
-                }
-            };
-            BonePose {
-                translation,
-                rotation,
-                ..Default::default()
+                let t = ((frame - f0 as f32) / span).clamp(0.0, 1.0);
+                (p0.lerp(p1, t), r0.slerp(r1, t))
             }
-        })
-        .collect()
+        };
+        out[*bone_idx].translation = translation;
+        out[*bone_idx].rotation = rotation;
+    }
 }
 
-fn sample_morph_weights(
-    morphs: &[pmx::PmxMorph],
-    tracks: &HashMap<String, Vec<(u32, f32)>>,
-    frame: f32,
-) -> Vec<f32> {
-    morphs
-        .iter()
-        .map(|m| {
-            let Some(keys) = tracks.get(&m.name_local) else {
-                return 0.0;
-            };
-            if keys.is_empty() {
-                return 0.0;
-            }
-            let idx = keys.partition_point(|(f, _)| (*f as f32) <= frame);
-            if idx == 0 {
-                keys[0].1
-            } else if idx >= keys.len() {
-                keys[keys.len() - 1].1
+fn sample_indexed_morphs(tracks: &[(usize, Vec<(u32, f32)>)], frame: f32, out: &mut [f32]) {
+    for (morph_idx, keys) in tracks {
+        if *morph_idx >= out.len() || keys.is_empty() {
+            continue;
+        }
+        let idx = keys.partition_point(|(f, _)| (*f as f32) <= frame);
+        out[*morph_idx] = if idx == 0 {
+            keys[0].1
+        } else if idx >= keys.len() {
+            keys[keys.len() - 1].1
+        } else {
+            let (f0, w0) = keys[idx - 1];
+            let (f1, w1) = keys[idx];
+            let span = (f1 as f32) - (f0 as f32);
+            if span <= 1e-5 {
+                w1
             } else {
-                let (f0, w0) = keys[idx - 1];
-                let (f1, w1) = keys[idx];
-                let span = (f1 as f32) - (f0 as f32);
-                if span <= 1e-5 {
-                    w1
-                } else {
-                    let t = ((frame - f0 as f32) / span).clamp(0.0, 1.0);
-                    w0 + (w1 - w0) * t
-                }
+                let t = ((frame - f0 as f32) / span).clamp(0.0, 1.0);
+                w0 + (w1 - w0) * t
             }
-        })
-        .collect()
+        };
+    }
 }
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
     let loaded = load_model(args.model.as_deref(), args.physics)?;
-    let motion = load_motion(args.motion.as_deref())?;
+    let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
     let event_loop = EventLoop::new()?;
     let mut app = App::new(loaded, motion, args.physics);
     event_loop.run_app(&mut app)?;

@@ -152,7 +152,7 @@ impl RenderScene {
                 diffuse: srgb4_to_linear(mat.diffuse),
                 specular: srgb3_to_linear(mat.specular),
                 specularity: mat.specularity,
-                ambient: srgb3_to_linear(mat.ambient),
+                ambient: soft_ambient_to_linear(mat.ambient),
                 edge_color: srgb4_to_linear(mat.edge_color),
                 edge_scale: mat.edge_scale,
                 double_sided: (mat.flags & 0x01) != 0,
@@ -261,7 +261,7 @@ impl RenderScene {
                 diffuse: srgb4_to_linear(mat.diffuse),
                 specular: srgb3_to_linear(mat.specular),
                 specularity: mat.shininess,
-                ambient: srgb3_to_linear(mat.ambient),
+                ambient: soft_ambient_to_linear(mat.ambient),
                 edge_color: [0.0, 0.0, 0.0, 1.0],
                 edge_scale: if mat.edge != 0 { 1.0 } else { 0.0 },
                 double_sided: mat.diffuse[3] < 0.999,
@@ -351,14 +351,12 @@ impl RenderScene {
     }
 
     pub fn update_skeleton(&mut self, skeleton: &SkeletonState) {
+        self.bone_matrices.clear();
         if skeleton.skin_matrices.is_empty() {
-            self.bone_matrices = vec![Mat4::IDENTITY.to_cols_array_2d()];
+            self.bone_matrices.push(Mat4::IDENTITY.to_cols_array_2d());
         } else {
-            self.bone_matrices = skeleton
-                .skin_matrices
-                .iter()
-                .map(|m| m.to_cols_array_2d())
-                .collect();
+            self.bone_matrices
+                .extend(skeleton.skin_matrices.iter().map(|m| m.to_cols_array_2d()));
         }
     }
 
@@ -452,5 +450,15 @@ fn srgb4_to_linear(rgba: [f32; 4]) -> [f32; 4] {
         srgb_to_linear(rgba[1]),
         srgb_to_linear(rgba[2]),
         rgba[3],
+    ]
+}
+
+/// Keeps PMX/PMD ambient soft in linear space so face/skin shadows match Legacy MMD DX9.
+#[inline]
+fn soft_ambient_to_linear(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        srgb_to_linear(rgb[0]).max(rgb[0] * 0.65),
+        srgb_to_linear(rgb[1]).max(rgb[1] * 0.65),
+        srgb_to_linear(rgb[2]).max(rgb[2] * 0.65),
     ]
 }

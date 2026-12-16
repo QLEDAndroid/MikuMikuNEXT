@@ -3,7 +3,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <thread>
 
 namespace {
 
@@ -143,7 +144,7 @@ bool is_finite4(const float v[4]) {
 struct MmnJoltWorld {
     // Declared before physics_system so physics_system is destroyed first.
     JPH::TempAllocatorImpl temp_allocator;
-    JPH::JobSystemSingleThreaded job_system;
+    JPH::JobSystemThreadPool job_system;
     BroadPhaseLayerInterfaceImpl broad_phase_layer_interface;
     ObjectVsBroadPhaseLayerFilterImpl object_vs_broad_phase_filter;
     ObjectLayerPairFilterImpl object_layer_pair_filter;
@@ -152,7 +153,11 @@ struct MmnJoltWorld {
 
     explicit MmnJoltWorld(float gravity_y)
         : temp_allocator(8 * 1024 * 1024)
-        , job_system(JPH::cMaxPhysicsJobs)
+        , job_system(
+              JPH::cMaxPhysicsJobs,
+              JPH::cMaxPhysicsBarriers,
+              std::clamp<int>(static_cast<int>(std::thread::hardware_concurrency()) - 1, 2, 4)
+          )
         , group_filter(new MmdGroupFilter()) {
         constexpr JPH::uint cMaxBodies = 8192;
         constexpr JPH::uint cNumBodyMutexes = 0;
@@ -169,8 +174,8 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 12;
-        phys_settings.mNumPositionSteps = 8;
+        phys_settings.mNumVelocitySteps = 6;
+        phys_settings.mNumPositionSteps = 2;
         phys_settings.mBaumgarte = 0.3f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
@@ -194,6 +199,20 @@ void mmn_jolt_world_set_gravity(MmnJoltWorld *world, float gravity_y) {
         return;
     }
     world->physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
+}
+
+void mmn_jolt_world_set_solver_iterations(
+    MmnJoltWorld *world,
+    int32_t velocity_steps,
+    int32_t position_steps
+) {
+    if (!world) {
+        return;
+    }
+    JPH::PhysicsSettings phys_settings = world->physics_system.GetPhysicsSettings();
+    phys_settings.mNumVelocitySteps = std::clamp<int>(velocity_steps, 2, 32);
+    phys_settings.mNumPositionSteps = std::clamp<int>(position_steps, 1, 16);
+    world->physics_system.SetPhysicsSettings(phys_settings);
 }
 
 bool mmn_jolt_world_add_body(
@@ -249,6 +268,8 @@ bool mmn_jolt_world_add_body(
     settings.mAngularDamping = std::max(0.0f, desc->angular_damping);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
+    settings.mMaxLinearVelocity = 25.0f;
+    settings.mMaxAngularVelocity = 20.0f;
     settings.mAllowSleeping = false;
 
     if (is_dynamic) {
@@ -309,46 +330,50 @@ bool mmn_jolt_world_add_joint_6dof(
     settings.mAxisX2 = axis_x;
     settings.mAxisY2 = axis_y;
     settings.mSwingType = JPH::ESwingType::Pyramid;
-    settings.mNumVelocityStepsOverride = 12;
-    settings.mNumPositionStepsOverride = 8;
 
     using EAxis = JPH::SixDOFConstraintSettings::EAxis;
     for (int i = 0; i < 3; ++i) {
         const auto axis = static_cast<EAxis>(EAxis::TranslationX + i);
-        const float lo = desc->position_min[i];
-        const float hi = desc->position_max[i];
-        if (lo >= hi - 1e-6f) {
+        float lo = desc->position_min[i];
+        float hi = desc->position_max[i];
+        if (lo > hi) {
+            std::swap(lo, hi);
+        }
+        if (std::abs(hi - lo) < 1e-6f && std::abs(lo) < 1e-6f) {
             settings.MakeFixedAxis(axis);
+        } else if (std::abs(hi - lo) < 1e-6f) {
+            settings.SetLimitedAxis(axis, lo, lo);
         } else {
             settings.SetLimitedAxis(axis, lo, hi);
-        }
-        if (desc->position_spring[i] > 0.0f) {
-            const float k = desc->position_spring[i];
-            settings.mLimitsSpringSettings[i] = JPH::SpringSettings(
-                JPH::ESpringMode::StiffnessAndDamping,
-                k,
-                0.5f * std::sqrt(k)
-            );
+            if (desc->position_spring[i] > 0.0f) {
+                const float freq = std::clamp(desc->position_spring[i], 0.5f, 15.0f);
+                settings.mLimitsSpringSettings[i] = JPH::SpringSettings(
+                    JPH::ESpringMode::FrequencyAndDamping,
+                    freq,
+                    0.65f
+                );
+            }
         }
     }
 
     for (int i = 0; i < 3; ++i) {
         const auto axis = static_cast<EAxis>(EAxis::RotationX + i);
-        const float lo = std::clamp(desc->rotation_min[i], -JPH::JPH_PI, JPH::JPH_PI);
-        const float hi = std::clamp(desc->rotation_max[i], -JPH::JPH_PI, JPH::JPH_PI);
+        float lo = std::clamp(desc->rotation_min[i], -JPH::JPH_PI, JPH::JPH_PI);
+        float hi = std::clamp(desc->rotation_max[i], -JPH::JPH_PI, JPH::JPH_PI);
         if (lo > hi) {
-            settings.MakeFixedAxis(axis);
-        } else if (std::abs(lo) < 1e-6f && std::abs(hi) < 1e-6f) {
+            std::swap(lo, hi);
+        }
+        if (std::abs(hi - lo) < 1e-6f && std::abs(lo) < 1e-6f) {
             settings.MakeFixedAxis(axis);
         } else {
             settings.SetLimitedAxis(axis, lo, hi);
         }
         if (desc->rotation_spring[i] > 0.0f) {
-            const float k = desc->rotation_spring[i];
+            const float freq = std::clamp(desc->rotation_spring[i], 0.5f, 15.0f);
             settings.mMotorSettings[axis] = JPH::MotorSettings(
-                JPH::ESpringMode::StiffnessAndDamping,
-                k,
-                0.5f * std::sqrt(k)
+                JPH::ESpringMode::FrequencyAndDamping,
+                freq,
+                0.65f
             );
         }
     }

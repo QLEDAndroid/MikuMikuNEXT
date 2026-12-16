@@ -47,6 +47,18 @@ impl JoltPhysicsWorld {
         unsafe { ffi::mmn_jolt_world_set_gravity(self.ptr.as_ptr(), gravity_y) };
     }
 
+    /// Configures Jolt velocity and position solver iterations (`6/2` live, `12/8` offline).
+    pub fn set_solver_iterations(&mut self, velocity_steps: i32, position_steps: i32) {
+        // SAFETY: `self.ptr` is valid for the lifetime of `self`.
+        unsafe {
+            ffi::mmn_jolt_world_set_solver_iterations(
+                self.ptr.as_ptr(),
+                velocity_steps,
+                position_steps,
+            );
+        }
+    }
+
     /// Adds a rigid body to the world and returns its opaque [`BodyHandle`].
     pub fn add_rigid_body(&mut self, desc: &RigidBodyConfig) -> Result<BodyHandle, PhysicsError> {
         if !desc.position.is_finite() || !desc.rotation.is_finite() {
