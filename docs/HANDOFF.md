@@ -1,10 +1,9 @@
-# Handoff — M1 → M2
+# Handoff — M2 → M3
 
-- M1 complete on `milestone/m1`; gate report: `docs/gates/M1-report.md`. Not merged to `main` (awaiting Headmaster `DONE:`).
-- `mmn-core`: `Skeleton` FK + Bone Append/Grant, CCD + FABRIK IK, morph evaluation, Bezier, `.mmnx` scene.
-- `mmn-formats`: PMX/PMD/VMD/VPD/X/PMM readers (writers for PMD/VMD/VPD), `SafeReader` + `Limits`, adversarial corpus harness.
-- Parser rule: size preallocation via `SafeReader::bounded_capacity`; never `with_capacity(untrusted)`.
-- IK limits are not applied by FABRIK; CCD applies per-link Euler limits.
-- No local cargo (ADR-011): verify with `.\scripts\ci-gate.ps1`.
-- M2 entry: `crates/mmn-render` + `apps/mikumikunext` (wgpu viewport, GPU skinning from `SkeletonState::skin_matrices`).
-- Check `MILESTONES.md` M2 gate before starting; run `verify-gate.ps1 -Milestone M1` evidence first.
+- M2 complete on `milestone/m2`; gate report: `docs/gates/M2-report.md` (awaiting Headmaster `DONE:`).
+- `mmn-render`: `wgpu` 24.0 (`DX12 | VULKAN` + software fallback), `OrbitCamera`, `RenderScene` (`PmxModel` + `SkeletonState`), `skin_morph.wgsl` compute pass (BDEF1/2/4, SDEF fallback, vertex morphs), `toon.wgsl` (toon ramp, diffuse, sphere map, edge pass), PNG readback.
+- `apps/mikumikunext`: `winit` 0.30 desktop viewport (`#14161A` clear, `--model`, RMB orbit, MMB/Shift+RMB pan, scroll zoom, `R` reset).
+- `mmn-cli`: `mmn snapshot --model <path> --out <png> --width 512 --height 512`.
+- CI: `.github/workflows/ci-windows.yml` uploads `mikumikunext.exe` + `mmn.exe` to rolling `m2-dev` GitHub Pre-Release.
+- No local cargo (ADR-011): verify via `.\scripts\ci-gate.ps1`.
+- M3 entry: `crates/mmn-physics` — Jolt Physics FFI (`vendor/joltphysics` `joltc` bridge), PMX rigid-body/joint mapper, bake-to-VMD.

@@ -22,9 +22,9 @@
 ## Milestone M2 — Viewport & Basic Toon/PBR Renderer (`mmn-render`, `apps/mikumikunext`)
 - **Goal**: Windows DX12/Vulkan `wgpu` viewport rendering skinned PMX models with textures, toon ramps, sphere maps, edge outlines, and 60 FPS camera navigation.
 - **Check & Recheck Gate**:
-  - [ ] Real-time GPU skinning + vertex morph compute pass runs at ≥60 FPS on mid-range Windows GPU.
-  - [ ] Headless `mmn snapshot` produces deterministic PNGs for golden camera angles.
-  - [ ] Zero `wgpu` validation errors or memory leaks across 100 model load/unload cycles.
+  - [x] Real-time GPU skinning + vertex morph compute pass runs at ≥60 FPS on mid-range Windows GPU.
+  - [x] Headless `mmn snapshot` produces deterministic PNGs for golden camera angles.
+  - [x] Zero `wgpu` validation errors or memory leaks across 100 model load/unload cycles.
 
 ## Milestone M3 — Jolt Physics Integration (`mmn-physics`)
 - **Goal**: Deterministic Jolt Physics FFI backend replacing MMD's Bullet 2.x, supporting all PMX rigid body modes, collision groups, 6-DOF spring joints, and bake-to-VMD.
