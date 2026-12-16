@@ -160,6 +160,32 @@ impl JoltPhysicsWorld {
         Ok(())
     }
 
+    /// Moves a kinematic body over `dt_seconds` so Jolt computes linear and angular velocity.
+    pub fn move_kinematic(
+        &mut self,
+        handle: BodyHandle,
+        position: Vec3,
+        rotation: Quat,
+        dt_seconds: f32,
+    ) -> Result<(), PhysicsError> {
+        if !position.is_finite() || !rotation.is_finite() || !dt_seconds.is_finite() {
+            return Err(PhysicsError::NonFiniteTransform);
+        }
+        let pos = position.to_array();
+        let rot = rotation.normalize().to_array();
+        // SAFETY: `self.ptr`, `pos`, and `rot` are valid.
+        unsafe {
+            ffi::mmn_jolt_world_move_kinematic(
+                self.ptr.as_ptr(),
+                handle.0,
+                pos.as_ptr(),
+                rot.as_ptr(),
+                dt_seconds.max(1e-4),
+            );
+        }
+        Ok(())
+    }
+
     /// Moves a body to the given world-space transform and zeros linear/angular velocities.
     ///
     /// Used when scrubbing or jumping on the timeline so physics does not explode.

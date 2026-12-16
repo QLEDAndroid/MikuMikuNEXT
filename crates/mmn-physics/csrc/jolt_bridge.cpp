@@ -174,9 +174,9 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 4;
-        phys_settings.mNumPositionSteps = 1;
-        phys_settings.mBaumgarte = 0.25f;
+        phys_settings.mNumVelocitySteps = 8;
+        phys_settings.mNumPositionSteps = 4;
+        phys_settings.mBaumgarte = 0.35f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
     }
@@ -430,6 +430,30 @@ void mmn_jolt_world_set_body_transform(
         JPH::RVec3(position[0], position[1], position[2]),
         to_jolt_quat(rotation_xyzw),
         JPH::EActivation::Activate
+    );
+}
+
+void mmn_jolt_world_move_kinematic(
+    MmnJoltWorld *world,
+    uint32_t body_id,
+    const float position[3],
+    const float rotation_xyzw[4],
+    float dt_seconds
+) {
+    if (!world || !position || !rotation_xyzw || !is_finite3(position) || !is_finite4(rotation_xyzw)
+        || !std::isfinite(dt_seconds) || dt_seconds <= 0.0f) {
+        return;
+    }
+    const JPH::BodyID id(body_id);
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    if (id.IsInvalid() || !bi.IsAdded(id)) {
+        return;
+    }
+    bi.MoveKinematic(
+        id,
+        JPH::RVec3(position[0], position[1], position[2]),
+        to_jolt_quat(rotation_xyzw),
+        dt_seconds
     );
 }
 

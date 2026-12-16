@@ -269,8 +269,9 @@ impl PmxPhysicsRig {
         }
     }
 
-    /// Pushes kinematic bone transforms and pins `DynamicBonePos` positions before stepping physics.
+    /// Pushes kinematic body targets via `MoveKinematic` and pins `DynamicBonePos` positions.
     pub fn sync_before_physics(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
+        let dt = world.config().fixed_dt();
         for body in &self.bodies {
             let Some(bone_idx) = body.bone_index else {
                 continue;
@@ -285,10 +286,11 @@ impl PmxPhysicsRig {
                         continue;
                     }
                     let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
-                    let _ = world.set_body_transform(
+                    let _ = world.move_kinematic(
                         body.handle,
                         mmd_to_jolt_position(pos_mmd),
                         mmd_quat_to_jolt(rot_mmd),
+                        dt,
                     );
                 }
                 BodyMode::DynamicBonePos => {

@@ -78,6 +78,14 @@ extern "C" {
         rotation_xyzw: *const f32,
     );
 
+    pub fn mmn_jolt_world_move_kinematic(
+        world: *mut MmnJoltWorld,
+        body_id: u32,
+        position: *const f32,
+        rotation_xyzw: *const f32,
+        dt_seconds: f32,
+    );
+
     pub fn mmn_jolt_world_reset_body_transform(
         world: *mut MmnJoltWorld,
         body_id: u32,

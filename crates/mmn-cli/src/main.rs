@@ -72,6 +72,8 @@ enum Commands {
         out_dir: PathBuf,
         #[arg(long, default_value = "0,30,90,149")]
         snapshot_frames: String,
+        #[arg(long, default_value_t = 2.0)]
+        max_stretch: f32,
     },
 }
 
@@ -203,6 +205,7 @@ fn main() -> Result<()> {
             hz,
             out_dir,
             snapshot_frames,
+            max_stretch,
         } => {
             run_qa(
                 &model,
@@ -211,6 +214,7 @@ fn main() -> Result<()> {
                 hz,
                 &out_dir,
                 &snapshot_frames,
+                max_stretch,
             )?;
         }
     }
@@ -420,6 +424,7 @@ fn run_qa(
     hz: u32,
     out_dir: &std::path::Path,
     snapshot_frames_arg: &str,
+    max_stretch: f32,
 ) -> Result<()> {
     let model_bytes = std::fs::read(model_path)
         .with_context(|| format!("failed to read model: {}", model_path.display()))?;
@@ -569,7 +574,9 @@ fn run_qa(
     } else {
         0.0
     };
-    let passed = accum.nan_or_inf_bones == 0 && accum.exploded_frames == 0;
+    let passed = accum.nan_or_inf_bones == 0
+        && accum.exploded_frames == 0
+        && max_locked_stretch <= max_stretch;
 
     let report = QaReport {
         model: model_path.display().to_string(),
@@ -614,9 +621,11 @@ fn run_qa(
 
     if !report.passed {
         bail!(
-            "QA failed: nan_or_inf_bones={}, exploded_frames={}",
+            "QA failed: nan_or_inf_bones={}, exploded_frames={}, max_locked_joint_stretch={:.4} (limit {:.4})",
             report.nan_or_inf_bones,
-            report.exploded_frames
+            report.exploded_frames,
+            report.max_locked_joint_stretch,
+            max_stretch
         );
     }
     Ok(())
