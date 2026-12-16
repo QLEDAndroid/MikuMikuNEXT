@@ -143,12 +143,17 @@ impl RenderContext {
             .first()
             .copied()
             .ok_or(RenderError::NoAdapter)?;
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::Fifo
+        };
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: width.max(1),
             height: height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
@@ -165,5 +170,30 @@ impl RenderContext {
             surface,
             config,
         ))
+    }
+
+    /// Returns a human-readable summary of the active GPU/software adapter.
+    pub fn adapter_summary(&self) -> String {
+        let info = self.adapter.get_info();
+        format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
+    }
+
+    /// Returns `4` when 4x MSAA + resolve is supported for `color_format` and depth, else `1`.
+    pub fn max_msaa_samples(&self, color_format: wgpu::TextureFormat) -> u32 {
+        let color_flags = self.adapter.get_texture_format_features(color_format).flags;
+        let depth_flags = self
+            .adapter
+            .get_texture_format_features(wgpu::TextureFormat::Depth32Float)
+            .flags;
+        let color_ok = color_flags.contains(
+            wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+        );
+        let depth_ok = depth_flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
+        if color_ok && depth_ok {
+            4
+        } else {
+            1
+        }
     }
 }

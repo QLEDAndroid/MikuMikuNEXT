@@ -10,7 +10,7 @@ use mmn_core::{
     solve_all_ik, BoneDef, BoneInherit, BonePose, IkChain, IkLink, Skeleton, SkeletonState,
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
-use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PhysicsWorld, PmxPhysicsRig};
+use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
 use mmn_render::{wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -38,6 +38,7 @@ struct GpuViewport {
     ctx: RenderContext,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    msaa_view: Option<wgpu::TextureView>,
     depth_view: wgpu::TextureView,
     renderer: MmdRenderer,
     gpu_scene: GpuScene,
@@ -81,6 +82,7 @@ struct App {
     fps_timer: f32,
     fps_frames: u32,
     current_fps: u32,
+    last_phys_ms: f32,
     camera: OrbitCamera,
     default_camera: OrbitCamera,
     viewport: Option<GpuViewport>,
@@ -122,6 +124,7 @@ impl App {
             fps_timer: 0.0,
             fps_frames: 0,
             current_fps: 0,
+            last_phys_ms: 0.0,
             camera,
             default_camera: camera,
             viewport: None,
@@ -139,8 +142,8 @@ impl App {
         let phys_label = if self.physics_enabled { "ON" } else { "OFF" };
         let frame_num = self.current_frame.round() as u32;
         vp.window.set_title(&format!(
-            "MikuMikuNEXT — {} FPS | Frame {} | Physics {}",
-            self.current_fps, frame_num, phys_label
+            "MikuMikuNEXT — {} FPS (phys {:.1}ms) | Frame {} | Physics {}",
+            self.current_fps, self.last_phys_ms, frame_num, phys_label
         ));
     }
 
@@ -171,28 +174,38 @@ impl App {
 
         if self.physics_enabled {
             if let (Some(world), Some(rig)) = (&mut self.physics_world, &self.physics_rig) {
+                let t_phys = Instant::now();
                 let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, false);
                 solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
                 rig.sync_before_physics(world, &self.skeleton_state);
-                world.step(dt);
+                // Cap live viewport physics to 1 fixed 60 Hz step per rendered frame (no spiral of death).
+                world.step_single();
                 rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
+                self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
             } else {
                 let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
                 solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
+                self.last_phys_ms = 0.0;
             }
         } else {
             let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
             solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
+            self.last_phys_ms = 0.0;
         }
 
         self.scene.update_skeleton(&self.skeleton_state);
 
-        if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
+        let has_morphs = self
+            .motion
+            .as_ref()
+            .is_some_and(|m| !m.morph_tracks.is_empty());
+        if let (Some(pmx), true) = (&self.pmx_model, has_morphs) {
             self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
-        }
-
-        if let Some(vp) = &self.viewport {
-            vp.gpu_scene.update_pose(&vp.ctx.queue, &self.scene);
+            if let Some(vp) = &self.viewport {
+                vp.gpu_scene.update_pose(&vp.ctx.queue, &self.scene);
+            }
+        } else if let Some(vp) = &self.viewport {
+            vp.gpu_scene.update_bones(&vp.ctx.queue, &self.scene);
         }
     }
 
@@ -255,9 +268,22 @@ impl ApplicationHandler for App {
                 }
             };
 
+        eprintln!("GPU adapter: {}", ctx.adapter_summary());
         let renderer = MmdRenderer::new(&ctx, config.format);
         let gpu_scene = renderer.upload_scene(&ctx, &self.scene);
-        let depth_view = create_depth_view(&ctx.device, config.width, config.height);
+        let msaa_view = create_msaa_view(
+            &ctx.device,
+            config.format,
+            config.width,
+            config.height,
+            renderer.sample_count,
+        );
+        let depth_view = create_depth_view(
+            &ctx.device,
+            config.width,
+            config.height,
+            renderer.sample_count,
+        );
         self.camera.aspect = config.width as f32 / config.height.max(1) as f32;
         self.last_tick = Some(Instant::now());
         window.request_redraw();
@@ -267,6 +293,7 @@ impl ApplicationHandler for App {
             ctx,
             surface,
             config,
+            msaa_view,
             depth_view,
             renderer,
             gpu_scene,
@@ -289,7 +316,19 @@ impl ApplicationHandler for App {
                 vp.config.width = size.width;
                 vp.config.height = size.height;
                 vp.surface.configure(&vp.ctx.device, &vp.config);
-                vp.depth_view = create_depth_view(&vp.ctx.device, size.width, size.height);
+                vp.msaa_view = create_msaa_view(
+                    &vp.ctx.device,
+                    vp.config.format,
+                    size.width,
+                    size.height,
+                    vp.renderer.sample_count,
+                );
+                vp.depth_view = create_depth_view(
+                    &vp.ctx.device,
+                    size.width,
+                    size.height,
+                    vp.renderer.sample_count,
+                );
                 self.camera.aspect = size.width as f32 / size.height as f32;
                 vp.window.request_redraw();
             }
@@ -417,6 +456,7 @@ impl ApplicationHandler for App {
                             &vp.ctx.queue,
                             &mut encoder,
                             &color_view,
+                            vp.msaa_view.as_ref(),
                             &vp.depth_view,
                             &vp.gpu_scene,
                             &self.camera,
@@ -440,7 +480,39 @@ impl ApplicationHandler for App {
     }
 }
 
-fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+fn create_msaa_view(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> Option<wgpu::TextureView> {
+    if sample_count <= 1 {
+        return None;
+    }
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("mmn-viewport-msaa"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    Some(tex.create_view(&wgpu::TextureViewDescriptor::default()))
+}
+
+fn create_depth_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> wgpu::TextureView {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mmn-viewport-depth"),
         size: wgpu::Extent3d {
@@ -449,7 +521,7 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

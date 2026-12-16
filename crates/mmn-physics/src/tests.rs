@@ -956,3 +956,96 @@ fn spinning_dancing_root_dynamic_and_dynamic_bone_pos_chains_stay_bounded() {
         }
     }
 }
+
+#[test]
+fn hanging_dynamic_chain_settles_downward_after_horizontal_impulse() {
+    // Root at (0, 10, 0); 3 dynamic links start horizontally along +X and must drape downward.
+    let mut bones = vec![BoneDef::new("root", None, Vec3::new(0.0, 10.0, 0.0))];
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "root_rb".into(),
+        name_universal: "root_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xFFFC,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.5, 0.0, 0.0],
+        position: [0.0, 10.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.1,
+        angular_damping: 0.1,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0,
+    }];
+    let mut pmx_joints = Vec::new();
+    let link_len = 1.5f32;
+
+    for i in 0..3usize {
+        let x = (i as f32 + 0.5) * link_len;
+        let anchor_x = (i as f32) * link_len;
+        bones.push(BoneDef::new(
+            format!("tail_{i}"),
+            Some(i),
+            Vec3::new(anchor_x, 10.0, 0.0),
+        ));
+        pmx_bodies.push(PmxRigidBody {
+            name_local: format!("tail_{i}_rb"),
+            name_universal: format!("tail_{i}_rb"),
+            bone: Some((i + 1) as u32),
+            group: 1,
+            non_collision_mask: 0xFFFC,
+            shape: RIGID_BODY_SHAPE_BOX,
+            size: [link_len * 0.5, 0.25, 0.25],
+            position: [x, 10.0, 0.0],
+            rotation: [0.0; 3],
+            mass: 0.8,
+            linear_damping: 0.2,
+            angular_damping: 0.2,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: 1,
+        });
+        pmx_joints.push(PmxJoint {
+            name_local: format!("tail_{i}_j"),
+            name_universal: format!("tail_{i}_j"),
+            joint_type: 0,
+            rigid_body_a: i as u32,
+            rigid_body_b: (i + 1) as u32,
+            position: [anchor_x, 10.0, 0.0],
+            rotation: [0.0; 3],
+            position_min: [0.0; 3],
+            position_max: [0.0; 3],
+            rotation_min: [-2.0; 3],
+            rotation_max: [2.0; 3],
+            position_spring: [0.0; 3],
+            rotation_spring: [5.0; 3],
+        });
+    }
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let state = skeleton
+        .evaluate_fk(&vec![BonePose::default(); 4], true)
+        .unwrap();
+    rig.reset_to_pose(&mut world, &state);
+
+    for _ in 0..180 {
+        world.step_single();
+    }
+
+    let (root_pos, _) = world
+        .get_body_transform(rig.body_handle(0).unwrap())
+        .unwrap();
+    let (tip_pos, _) = world
+        .get_body_transform(rig.body_handle(3).unwrap())
+        .unwrap();
+    let dir = (tip_pos - root_pos).normalize();
+    // Angle from -Y (downward) must be < 25 deg => dir.dot(-Y) = -dir.y > cos(25 deg) = 0.9063
+    let cos_angle = -dir.y;
+    assert!(
+        cos_angle > 25.0_f32.to_radians().cos(),
+        "chain stayed suspended instead of draping downward: dir={dir}, cos_angle={cos_angle}"
+    );
+}

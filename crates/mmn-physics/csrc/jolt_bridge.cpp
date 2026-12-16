@@ -174,9 +174,9 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 6;
-        phys_settings.mNumPositionSteps = 2;
-        phys_settings.mBaumgarte = 0.3f;
+        phys_settings.mNumVelocitySteps = 4;
+        phys_settings.mNumPositionSteps = 1;
+        phys_settings.mBaumgarte = 0.25f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
     }
@@ -210,7 +210,7 @@ void mmn_jolt_world_set_solver_iterations(
         return;
     }
     JPH::PhysicsSettings phys_settings = world->physics_system.GetPhysicsSettings();
-    phys_settings.mNumVelocitySteps = std::clamp<int>(velocity_steps, 2, 32);
+    phys_settings.mNumVelocitySteps = std::clamp<int>(velocity_steps, 1, 32);
     phys_settings.mNumPositionSteps = std::clamp<int>(position_steps, 1, 16);
     world->physics_system.SetPhysicsSettings(phys_settings);
 }
@@ -264,8 +264,8 @@ bool mmn_jolt_world_add_body(
     const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
 
     JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
-    settings.mLinearDamping = std::max(0.0f, desc->linear_damping);
-    settings.mAngularDamping = std::max(0.0f, desc->angular_damping);
+    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 0.8f);
+    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 0.8f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
     settings.mMaxLinearVelocity = 25.0f;
@@ -369,11 +369,13 @@ bool mmn_jolt_world_add_joint_6dof(
             settings.SetLimitedAxis(axis, lo, hi);
         }
         if (desc->rotation_spring[i] > 0.0f) {
-            const float freq = std::clamp(desc->rotation_spring[i], 0.5f, 15.0f);
+            // Map PMX angular spring stiffness gently so gravity drapes hair/skirts naturally
+            // instead of locking them horizontally at the bind pose.
+            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.25f, 0.2f, 3.0f);
             settings.mMotorSettings[axis] = JPH::MotorSettings(
                 JPH::ESpringMode::FrequencyAndDamping,
                 freq,
-                0.65f
+                0.35f
             );
         }
     }

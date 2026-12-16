@@ -304,6 +304,7 @@ fn sample_vmd_poses(bone_names: &[String], tracks: &VmdTrackMap, frame: u32) -> 
 #[derive(Debug, Clone, Serialize)]
 struct QaReport {
     model: String,
+    adapter: String,
     frames: u32,
     physics_hz: u32,
     bone_count: usize,
@@ -572,6 +573,7 @@ fn run_qa(
 
     let report = QaReport {
         model: model_path.display().to_string(),
+        adapter: ctx.adapter_summary(),
         frames,
         physics_hz: hz,
         bone_count: skeleton.len(),
@@ -645,6 +647,7 @@ mod tests {
 
         let report = QaReport {
             model: "test.pmx".into(),
+            adapter: "test-adapter".into(),
             frames: 2,
             physics_hz: 60,
             bone_count: 2,

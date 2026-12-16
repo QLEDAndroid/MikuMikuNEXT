@@ -22,10 +22,25 @@ if (-not (Test-Path $mmnExe)) {
     exit 1
 }
 
+# Auto-discover a real dance VMD if -Motion was not explicitly supplied.
+if ([string]::IsNullOrWhiteSpace($Motion)) {
+    $motionDir = "D:\Aniamtion\MikuMikuDanceE_v932x64\UserFile\Motion"
+    $preferred = Join-Path $motionDir "mmd_PatchworkStaccato2020REMAKE_motion.vmd"
+    if (Test-Path $preferred) {
+        $Motion = $preferred
+    } elseif (Test-Path $motionDir) {
+        $firstVmd = Get-ChildItem -Path $motionDir -Filter "*.vmd" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($firstVmd) { $Motion = $firstVmd.FullName }
+    }
+}
+if (-not [string]::IsNullOrWhiteSpace($Motion)) {
+    Write-Host "Using dance VMD for YYB Miku QA: $Motion" -ForegroundColor Cyan
+}
+
 $models = @(
-    @{ Name = "Miku_Hatsune.pmd"; Path = "D:\Aniamtion\MikuMikuNEXT\tools\legacy-mmd\MikuMikuDance_v932x64\UserFile\Model\Miku_Hatsune.pmd" },
-    @{ Name = "PDAFT_Miku.pmx"; Path = "D:\Aniamtion\MikuMikuDanceE_v932x64\UserFile\Model\PDAFT Default Miku\PDAFT Miku.pmx" },
-    @{ Name = "YYB_Miku_10th.pmx"; Path = "D:\Aniamtion\MikuMikuDanceE_v932x64\UserFile\Model\YYB Hatsune Miku_10th\YYB Hatsune Miku_10th_v1.02.pmx" }
+    @{ Name = "Miku_Hatsune.pmd"; Path = "D:\Aniamtion\MikuMikuNEXT\tools\legacy-mmd\MikuMikuDance_v932x64\UserFile\Model\Miku_Hatsune.pmd"; UseMotion = $false },
+    @{ Name = "PDAFT_Miku.pmx"; Path = "D:\Aniamtion\MikuMikuDanceE_v932x64\UserFile\Model\PDAFT Default Miku\PDAFT Miku.pmx"; UseMotion = $false },
+    @{ Name = "YYB_Miku_10th.pmx"; Path = "D:\Aniamtion\MikuMikuDanceE_v932x64\UserFile\Model\YYB Hatsune Miku_10th\YYB Hatsune Miku_10th_v1.02.pmx"; UseMotion = $true }
 )
 
 $rows = @()
@@ -40,7 +55,7 @@ foreach ($m in $models) {
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
     $qaArgs = @("qa", "--model", $m.Path, "--frames", "150", "--hz", "60", "--out-dir", $outDir, "--snapshot-frames", "0,30,90,149")
-    if (-not [string]::IsNullOrWhiteSpace($Motion) -and (Test-Path $Motion)) {
+    if ($m.UseMotion -and -not [string]::IsNullOrWhiteSpace($Motion) -and (Test-Path $Motion)) {
         $qaArgs += @("--motion", $Motion)
     }
 
@@ -58,12 +73,13 @@ foreach ($m in $models) {
             MaxDrift       = [math]::Round($r.max_bone_drift_ratio, 3)
             LockedStretch  = [math]::Round($r.max_locked_joint_stretch, 4)
             NaNs           = $r.nan_or_inf_bones
+            Adapter        = $r.adapter
             Status         = $status
         }
     } else {
         $anyFailed = $true
         $rows += [PSCustomObject]@{
-            Model = $m.Name; AvgFPS = 0; PhysicsMs = 0; MaxDrift = 0; LockedStretch = 0; NaNs = -1; Status = "FAIL"
+            Model = $m.Name; AvgFPS = 0; PhysicsMs = 0; MaxDrift = 0; LockedStretch = 0; NaNs = -1; Adapter = ""; Status = "FAIL"
         }
     }
 }

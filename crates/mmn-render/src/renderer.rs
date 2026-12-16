@@ -44,16 +44,8 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
-    /// Updates morph deltas and bone skinning matrices on the GPU without reallocating buffers.
-    pub fn update_pose(&self, queue: &wgpu::Queue, scene: &RenderScene) {
-        if !scene.morph_deltas.is_empty() && scene.morph_deltas.len() == self.vertex_count as usize
-        {
-            queue.write_buffer(
-                &self.morph_delta_buf,
-                0,
-                bytemuck::cast_slice(&scene.morph_deltas),
-            );
-        }
+    /// Updates bone skinning matrices on the GPU without reallocating buffers.
+    pub fn update_bones(&self, queue: &wgpu::Queue, scene: &RenderScene) {
         let count = scene.bone_matrices.len().min(self.bone_capacity);
         if count > 0 {
             queue.write_buffer(
@@ -62,6 +54,24 @@ impl GpuScene {
                 bytemuck::cast_slice(&scene.bone_matrices[..count]),
             );
         }
+    }
+
+    /// Updates vertex morph deltas on the GPU without reallocating buffers.
+    pub fn update_morphs(&self, queue: &wgpu::Queue, scene: &RenderScene) {
+        if !scene.morph_deltas.is_empty() && scene.morph_deltas.len() == self.vertex_count as usize
+        {
+            queue.write_buffer(
+                &self.morph_delta_buf,
+                0,
+                bytemuck::cast_slice(&scene.morph_deltas),
+            );
+        }
+    }
+
+    /// Updates morph deltas and bone skinning matrices on the GPU without reallocating buffers.
+    pub fn update_pose(&self, queue: &wgpu::Queue, scene: &RenderScene) {
+        self.update_morphs(queue, scene);
+        self.update_bones(queue, scene);
     }
 }
 
@@ -79,12 +89,14 @@ pub struct MmdRenderer {
     default_black_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     pub color_format: wgpu::TextureFormat,
+    pub sample_count: u32,
 }
 
 impl MmdRenderer {
     pub fn new(ctx: &RenderContext, color_format: wgpu::TextureFormat) -> Self {
         let device = &ctx.device;
         let queue = &ctx.queue;
+        let sample_count = ctx.max_msaa_samples(color_format);
 
         let skin_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mmn-skin-bgl"),
@@ -184,6 +196,7 @@ impl MmdRenderer {
             vertex_layout.clone(),
             color_format,
             Some(wgpu::Face::Back),
+            sample_count,
         );
         let toon_pipeline_cull_none = create_render_pipeline(
             device,
@@ -195,6 +208,7 @@ impl MmdRenderer {
             vertex_layout.clone(),
             color_format,
             None,
+            sample_count,
         );
         let edge_pipeline = create_render_pipeline(
             device,
@@ -206,6 +220,7 @@ impl MmdRenderer {
             vertex_layout,
             color_format,
             Some(wgpu::Face::Front),
+            sample_count,
         );
 
         let camera_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -256,6 +271,7 @@ impl MmdRenderer {
             default_black_view,
             sampler,
             color_format,
+            sample_count,
         }
     }
 
@@ -426,6 +442,7 @@ impl MmdRenderer {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
+        msaa_view: Option<&wgpu::TextureView>,
         depth_view: &wgpu::TextureView,
         scene: &GpuScene,
         camera: &OrbitCamera,
@@ -450,11 +467,16 @@ impl MmdRenderer {
             cpass.dispatch_workgroups(scene.vertex_count.div_ceil(64), 1, 1);
         }
 
+        let (attachment_view, resolve_target) = match msaa_view {
+            Some(msaa) if self.sample_count > 1 => (msaa, Some(color_view)),
+            _ => (color_view, None),
+        };
+
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mmn-toon-render-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color_view,
-                resolve_target: None,
+                view: attachment_view,
+                resolve_target,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
                         // #14161A studio background in linear space
@@ -543,17 +565,34 @@ impl MmdRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
+        let msaa_tex = if self.sample_count > 1 {
+            Some(ctx.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("mmn-headless-msaa-color"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: self.sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.color_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }))
+        } else {
+            None
+        };
         let depth_tex = ctx.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("mmn-headless-depth"),
             size: extent,
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: self.sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let msaa_view = msaa_tex
+            .as_ref()
+            .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
         let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let unpadded_row = width * 4;
@@ -575,6 +614,7 @@ impl MmdRenderer {
             &ctx.queue,
             &mut encoder,
             &color_view,
+            msaa_view.as_ref(),
             &depth_view,
             scene,
             camera,
@@ -658,6 +698,7 @@ fn create_render_pipeline(
     vertex_layout: wgpu::VertexBufferLayout<'_>,
     color_format: wgpu::TextureFormat,
     cull_mode: Option<wgpu::Face>,
+    sample_count: u32,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -694,7 +735,11 @@ fn create_render_pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
         multiview: None,
         cache: None,
     })
