@@ -731,7 +731,9 @@ fn four_link_chain_locked_joints_do_not_stretch() {
     let skeleton = Skeleton::new(bones).unwrap();
     let mut world = JoltPhysicsWorld::new(PhysicsConfig::offline_120hz()).unwrap();
     let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
-    let state = skeleton.evaluate_fk(&vec![BonePose::default(); 5], true).unwrap();
+    let state = skeleton
+        .evaluate_fk(&vec![BonePose::default(); 5], true)
+        .unwrap();
     rig.reset_to_pose(&mut world, &state);
 
     for _ in 0..120 {
