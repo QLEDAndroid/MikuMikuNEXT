@@ -52,7 +52,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     let margin = 8i32;
     let card_x = margin;
     let card_y = margin;
-    let card_w = (width as i32 - margin * 2).min(420);
+    let card_w = (width as i32 - margin * 2).min(330);
     let card_h = (height as i32 - margin * 2).min(116);
     if card_w <= 4 || card_h <= 4 {
         return;
@@ -73,16 +73,15 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     let max_chars = ((card_w - 12).max(0) / 8) as usize;
 
     // Line 1: Model + Frame
-    let model_short = truncate_ascii(t.model_name, max_chars.saturating_sub(24).max(8));
-    let line1 = format!(
-        "MODEL: {model_short}  FRAME {:04}/{:04}",
-        t.frame, t.total_frames
-    );
+    let frame_tag = format!("F:{:03}/{:03}", t.frame, t.total_frames);
+    let model_budget = max_chars.saturating_sub(frame_tag.len() + 9).max(8);
+    let model_short = truncate_ascii(t.model_name, model_budget);
+    let line1 = format!("MODEL: {model_short}  {frame_tag}");
     draw_text_clipped(&mut canvas, tx, ty, &line1, TEXT_PRIMARY, max_chars);
     ty += line_step;
 
     // Line 2: GPU Adapter + Resolution/MSAA
-    let res_tag = format!("{}x{} MSAA {}x", width, height, t.msaa_samples);
+    let res_tag = format!("{}x{} {}x", width, height, t.msaa_samples);
     let gpu_budget = max_chars.saturating_sub(res_tag.len() + 7).max(8);
     let gpu_short = truncate_ascii(t.adapter, gpu_budget);
     let line2 = format!("GPU: {gpu_short}  {res_tag}");
@@ -91,7 +90,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
 
     // Line 3: FPS + Total ms
     let line3 = format!(
-        "FPS: {:5.1} (INST {:5.1})  TOT: {:5.1}ms (P95 {:5.1})",
+        "FPS:{:5.1}({:5.1}) TOT:{:5.1} P95:{:5.1}",
         t.avg_fps, t.instant_fps, t.total_ms_avg, t.total_ms_p95
     );
     draw_text_clipped(&mut canvas, tx, ty, &line3, TEXT_PRIMARY, max_chars);
@@ -99,7 +98,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
 
     // Line 4: Breakdown
     let line4 = format!(
-        "VMD {:4.2}  FK/IK {:4.2}  PHYS {:5.2}  REND {:5.2} ms",
+        "VMD:{:.1} IK:{:.2} PHY:{:4.1} RND:{:4.1}ms",
         t.vmd_ms, t.fk_ik_ms, t.phys_ms, t.render_ms
     );
     draw_text_clipped(&mut canvas, tx, ty, &line4, TEXT_MUTED, max_chars);
@@ -107,7 +106,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
 
     // Line 5: Physics counts + drift + color-coded stretch
     let prefix5 = format!(
-        "RB: {:3}  JNT: {:3}  DRIFT: {:4.2}  STRETCH: ",
+        "RB:{:3} JNT:{:3} DRF:{:.2} STR:",
         t.rigid_body_count, t.joint_count, t.max_drift
     );
     draw_text_clipped(&mut canvas, tx, ty, &prefix5, TEXT_PRIMARY, max_chars);
@@ -118,7 +117,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     } else {
         COLOR_RED
     };
-    let stretch_str = format!("{:.4}", t.locked_stretch);
+    let stretch_str = format!("{:.3}", t.locked_stretch);
     let stretch_x = tx + (prefix5.len() as i32) * 8;
     let rem_chars = max_chars.saturating_sub(prefix5.len());
     draw_text_clipped(
@@ -159,7 +158,7 @@ fn draw_frame_chart(c: &mut Canvas<'_>, x: i32, y: i32, w: i32, h: i32, samples:
     fill_rect(c, x, y, w, h, CHART_BG);
     stroke_rect(c, x, y, w, h, BORDER_CARD);
 
-    let label_reserve = 56;
+    let label_reserve = 38;
     let plot_w = (w - label_reserve - 4).max(1);
     let plot_x = x + 2;
     let plot_y = y + 2;
@@ -218,8 +217,8 @@ fn draw_frame_chart(c: &mut Canvas<'_>, x: i32, y: i32, w: i32, h: i32, samples:
     // Right-hand legend for 16.6ms and 33.3ms
     let lx = plot_x + plot_w + 4;
     if h >= 20 {
-        draw_text_clipped(c, lx, y + 3, "33.3ms", COLOR_AMBER, 6);
-        draw_text_clipped(c, lx, y + h - 11, "16.6ms", COLOR_GREEN, 6);
+        draw_text_clipped(c, lx, y + 3, "33ms", COLOR_AMBER, 4);
+        draw_text_clipped(c, lx, y + h - 11, "16ms", COLOR_GREEN, 4);
     }
 }
 

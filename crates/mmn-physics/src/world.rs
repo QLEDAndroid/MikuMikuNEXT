@@ -268,6 +268,17 @@ impl JoltPhysicsWorld {
             ffi::mmn_jolt_world_step(self.ptr.as_ptr(), fixed_dt, self.collision_steps);
         }
     }
+
+    /// Steps once with explicit `dt_seconds` and Jolt internal `collision_steps`.
+    pub fn step_with_collision_steps(&mut self, dt_seconds: f32, collision_steps: i32) {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+            return;
+        }
+        // SAFETY: `self.ptr` is valid and `dt_seconds > 0.0`.
+        unsafe {
+            ffi::mmn_jolt_world_step(self.ptr.as_ptr(), dt_seconds, collision_steps);
+        }
+    }
 }
 
 impl PhysicsWorld for JoltPhysicsWorld {

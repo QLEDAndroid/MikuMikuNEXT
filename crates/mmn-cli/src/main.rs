@@ -600,10 +600,9 @@ fn run_qa(
         fk_ik_ms_sum += fk_ik_ms;
 
         let t2 = Instant::now();
-        let step_dt = 1.0f32 / (hz.max(30) as f32);
         if let Some(rig) = &phys_rig {
-            rig.sync_before_physics_with_dt(&mut phys_world, &state, step_dt);
-            phys_world.step_single();
+            rig.sync_before_physics_with_dt(&mut phys_world, &state, 1.0 / 30.0);
+            phys_world.step_with_collision_steps(1.0 / 30.0, 2);
             rig.sync_after_physics(&phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
         }
