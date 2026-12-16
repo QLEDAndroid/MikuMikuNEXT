@@ -538,7 +538,7 @@ fn run_qa(
 
         let t2 = Instant::now();
         if let Some(rig) = &phys_rig {
-            rig.sync_before_physics(&mut phys_world, &state);
+            rig.sync_before_physics_with_dt(&mut phys_world, &state, 1.0 / 30.0);
             phys_world.step(1.0 / 30.0);
             rig.sync_after_physics(&phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));

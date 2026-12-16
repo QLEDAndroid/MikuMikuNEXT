@@ -269,9 +269,22 @@ impl PmxPhysicsRig {
         }
     }
 
-    /// Pushes kinematic body targets via `MoveKinematic` and pins `DynamicBonePos` positions.
+    /// Pushes kinematic body targets via `MoveKinematic` over `world.config().fixed_dt()`
+    /// and pins `DynamicBonePos` positions.
     pub fn sync_before_physics(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
         let dt = world.config().fixed_dt();
+        self.sync_before_physics_with_dt(world, state, dt);
+    }
+
+    /// Pushes kinematic body targets via `MoveKinematic` over `dt_seconds`
+    /// and pins `DynamicBonePos` positions.
+    pub fn sync_before_physics_with_dt(
+        &self,
+        world: &mut JoltPhysicsWorld,
+        state: &SkeletonState,
+        dt_seconds: f32,
+    ) {
+        let dt = dt_seconds.max(1e-4);
         for body in &self.bodies {
             let Some(bone_idx) = body.bone_index else {
                 continue;

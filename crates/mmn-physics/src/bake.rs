@@ -101,7 +101,7 @@ where
         if frame == 0 {
             rig.reset_to_pose(&mut world, &state);
         }
-        rig.sync_before_physics(&mut world, &state);
+        rig.sync_before_physics_with_dt(&mut world, &state, 1.0 / 30.0);
         for _ in 0..substeps_per_frame {
             world.step_single();
         }

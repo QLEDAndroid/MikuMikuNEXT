@@ -468,7 +468,7 @@ fn thousand_frame_skirt_and_twintail_stress_test() {
         if frame == 500 {
             rig.reset_to_pose(&mut world, &state);
         }
-        rig.sync_before_physics(&mut world, &state);
+        rig.sync_before_physics_with_dt(&mut world, &state, 1.0 / 30.0);
         for _ in 0..4 {
             world.step_single();
         }
