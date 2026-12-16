@@ -58,17 +58,14 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         return;
     }
 
-    fill_rect(rgba, width, height, card_x, card_y, card_w, card_h, BG_CARD);
-    stroke_rect(
+    let mut canvas = Canvas {
         rgba,
         width,
         height,
-        card_x,
-        card_y,
-        card_w,
-        card_h,
-        BORDER_CARD,
-    );
+    };
+
+    fill_rect(&mut canvas, card_x, card_y, card_w, card_h, BG_CARD);
+    stroke_rect(&mut canvas, card_x, card_y, card_w, card_h, BORDER_CARD);
 
     let tx = card_x + 6;
     let mut ty = card_y + 6;
@@ -81,7 +78,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         "MODEL: {model_short}  FRAME {:04}/{:04}",
         t.frame, t.total_frames
     );
-    draw_text_clipped(rgba, width, height, tx, ty, &line1, TEXT_PRIMARY, max_chars);
+    draw_text_clipped(&mut canvas, tx, ty, &line1, TEXT_PRIMARY, max_chars);
     ty += line_step;
 
     // Line 2: GPU Adapter + Resolution/MSAA
@@ -89,7 +86,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     let gpu_budget = max_chars.saturating_sub(res_tag.len() + 7).max(8);
     let gpu_short = truncate_ascii(t.adapter, gpu_budget);
     let line2 = format!("GPU: {gpu_short}  {res_tag}");
-    draw_text_clipped(rgba, width, height, tx, ty, &line2, TEXT_MUTED, max_chars);
+    draw_text_clipped(&mut canvas, tx, ty, &line2, TEXT_MUTED, max_chars);
     ty += line_step;
 
     // Line 3: FPS + Total ms
@@ -97,7 +94,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         "FPS: {:5.1} (INST {:5.1})  TOT: {:5.1}ms (P95 {:5.1})",
         t.avg_fps, t.instant_fps, t.total_ms_avg, t.total_ms_p95
     );
-    draw_text_clipped(rgba, width, height, tx, ty, &line3, TEXT_PRIMARY, max_chars);
+    draw_text_clipped(&mut canvas, tx, ty, &line3, TEXT_PRIMARY, max_chars);
     ty += line_step;
 
     // Line 4: Breakdown
@@ -105,7 +102,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         "VMD {:4.2}  FK/IK {:4.2}  PHYS {:5.2}  REND {:5.2} ms",
         t.vmd_ms, t.fk_ik_ms, t.phys_ms, t.render_ms
     );
-    draw_text_clipped(rgba, width, height, tx, ty, &line4, TEXT_MUTED, max_chars);
+    draw_text_clipped(&mut canvas, tx, ty, &line4, TEXT_MUTED, max_chars);
     ty += line_step;
 
     // Line 5: Physics counts + drift + color-coded stretch
@@ -113,16 +110,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         "RB: {:3}  JNT: {:3}  DRIFT: {:4.2}  STRETCH: ",
         t.rigid_body_count, t.joint_count, t.max_drift
     );
-    draw_text_clipped(
-        rgba,
-        width,
-        height,
-        tx,
-        ty,
-        &prefix5,
-        TEXT_PRIMARY,
-        max_chars,
-    );
+    draw_text_clipped(&mut canvas, tx, ty, &prefix5, TEXT_PRIMARY, max_chars);
     let stretch_color = if t.locked_stretch < 1.0 {
         COLOR_GREEN
     } else if t.locked_stretch <= 2.0 {
@@ -134,9 +122,7 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
     let stretch_x = tx + (prefix5.len() as i32) * 8;
     let rem_chars = max_chars.saturating_sub(prefix5.len());
     draw_text_clipped(
-        rgba,
-        width,
-        height,
+        &mut canvas,
         stretch_x,
         ty,
         &stretch_str,
@@ -152,38 +138,33 @@ pub fn draw_qa_overlay(rgba: &mut [u8], width: u32, height: u32, t: &QaOverlayTe
         COLOR_RED
     };
     let line6 = format!("NAN: {}  EXPLODED: {}", t.nan_count, t.exploded_frames);
-    draw_text_clipped(rgba, width, height, tx, ty, &line6, nan_color, max_chars);
+    draw_text_clipped(&mut canvas, tx, ty, &line6, nan_color, max_chars);
     ty += line_step + 2;
 
     // Rolling 60-frame bar chart
     let chart_h = (card_y + card_h - 6 - ty).max(0);
     let chart_w = (card_w - 12).max(0);
     if chart_h >= 12 && chart_w >= 60 {
-        draw_frame_chart(
-            rgba,
-            width,
-            height,
-            tx,
-            ty,
-            chart_w,
-            chart_h,
-            t.recent_frame_ms,
-        );
+        draw_frame_chart(&mut canvas, tx, ty, chart_w, chart_h, t.recent_frame_ms);
     }
 }
 
-fn draw_frame_chart(
-    rgba: &mut [u8],
+struct Canvas<'a> {
+    rgba: &'a mut [u8],
     width: u32,
     height: u32,
+}
+
+fn draw_frame_chart(
+    c: &mut Canvas<'_>,
     x: i32,
     y: i32,
     w: i32,
     h: i32,
     samples: &[f64],
 ) {
-    fill_rect(rgba, width, height, x, y, w, h, CHART_BG);
-    stroke_rect(rgba, width, height, x, y, w, h, BORDER_CARD);
+    fill_rect(c, x, y, w, h, CHART_BG);
+    stroke_rect(c, x, y, w, h, BORDER_CARD);
 
     let label_reserve = 56;
     let plot_w = (w - label_reserve - 4).max(1);
@@ -212,28 +193,10 @@ fn draw_frame_chart(
     let y_33 = plot_y + plot_h - ((33.333 / max_ms) * plot_h as f64).round() as i32;
 
     if y_16 >= plot_y && y_16 < plot_y + plot_h {
-        fill_rect(
-            rgba,
-            width,
-            height,
-            plot_x,
-            y_16,
-            plot_w,
-            1,
-            Rgba(0x34, 0xD3, 0x99, 140),
-        );
+        fill_rect(c, plot_x, y_16, plot_w, 1, Rgba(0x34, 0xD3, 0x99, 140));
     }
     if y_33 >= plot_y && y_33 < plot_y + plot_h {
-        fill_rect(
-            rgba,
-            width,
-            height,
-            plot_x,
-            y_33,
-            plot_w,
-            1,
-            Rgba(0xFB, 0xBF, 0x24, 140),
-        );
+        fill_rect(c, plot_x, y_33, plot_w, 1, Rgba(0xFB, 0xBF, 0x24, 140));
     }
 
     // Bars (up to 60)
@@ -256,23 +219,14 @@ fn draw_frame_chart(
         } else {
             COLOR_RED
         };
-        fill_rect(rgba, width, height, bx, by, bar_w, bar_h, color);
+        fill_rect(c, bx, by, bar_w, bar_h, color);
     }
 
     // Right-hand legend for 16.6ms and 33.3ms
     let lx = plot_x + plot_w + 4;
     if h >= 20 {
-        draw_text_clipped(rgba, width, height, lx, y + 3, "33.3ms", COLOR_AMBER, 6);
-        draw_text_clipped(
-            rgba,
-            width,
-            height,
-            lx,
-            y + h - 11,
-            "16.6ms",
-            COLOR_GREEN,
-            6,
-        );
+        draw_text_clipped(c, lx, y + 3, "33.3ms", COLOR_AMBER, 6);
+        draw_text_clipped(c, lx, y + h - 11, "16.6ms", COLOR_GREEN, 6);
     }
 }
 
@@ -289,73 +243,53 @@ fn truncate_ascii(s: &str, max_len: usize) -> String {
 }
 
 #[inline]
-fn blend_pixel(rgba: &mut [u8], width: u32, height: u32, x: i32, y: i32, src: Rgba) {
-    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+fn blend_pixel(c: &mut Canvas<'_>, x: i32, y: i32, src: Rgba) {
+    if x < 0 || y < 0 || x >= c.width as i32 || y >= c.height as i32 {
         return;
     }
-    let idx = ((y as usize) * (width as usize) + (x as usize)) * 4;
-    if idx + 3 >= rgba.len() {
+    let idx = ((y as usize) * (c.width as usize) + (x as usize)) * 4;
+    if idx + 3 >= c.rgba.len() {
         return;
     }
     if src.3 == 255 {
-        rgba[idx] = src.0;
-        rgba[idx + 1] = src.1;
-        rgba[idx + 2] = src.2;
-        rgba[idx + 3] = 255;
+        c.rgba[idx] = src.0;
+        c.rgba[idx + 1] = src.1;
+        c.rgba[idx + 2] = src.2;
+        c.rgba[idx + 3] = 255;
         return;
     }
     let a = src.3 as u16;
     let inv_a = 255 - a;
-    rgba[idx] = ((src.0 as u16 * a + rgba[idx] as u16 * inv_a) / 255) as u8;
-    rgba[idx + 1] = ((src.1 as u16 * a + rgba[idx + 1] as u16 * inv_a) / 255) as u8;
-    rgba[idx + 2] = ((src.2 as u16 * a + rgba[idx + 2] as u16 * inv_a) / 255) as u8;
-    rgba[idx + 3] = 255;
+    c.rgba[idx] = ((src.0 as u16 * a + c.rgba[idx] as u16 * inv_a) / 255) as u8;
+    c.rgba[idx + 1] = ((src.1 as u16 * a + c.rgba[idx + 1] as u16 * inv_a) / 255) as u8;
+    c.rgba[idx + 2] = ((src.2 as u16 * a + c.rgba[idx + 2] as u16 * inv_a) / 255) as u8;
+    c.rgba[idx + 3] = 255;
 }
 
-fn fill_rect(
-    rgba: &mut [u8],
-    width: u32,
-    height: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    color: Rgba,
-) {
+fn fill_rect(c: &mut Canvas<'_>, x: i32, y: i32, w: i32, h: i32, color: Rgba) {
     let x0 = x.max(0);
     let y0 = y.max(0);
-    let x1 = (x + w).min(width as i32);
-    let y1 = (y + h).min(height as i32);
+    let x1 = (x + w).min(c.width as i32);
+    let y1 = (y + h).min(c.height as i32);
     for py in y0..y1 {
         for px in x0..x1 {
-            blend_pixel(rgba, width, height, px, py, color);
+            blend_pixel(c, px, py, color);
         }
     }
 }
 
-fn stroke_rect(
-    rgba: &mut [u8],
-    width: u32,
-    height: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    color: Rgba,
-) {
+fn stroke_rect(c: &mut Canvas<'_>, x: i32, y: i32, w: i32, h: i32, color: Rgba) {
     if w <= 0 || h <= 0 {
         return;
     }
-    fill_rect(rgba, width, height, x, y, w, 1, color);
-    fill_rect(rgba, width, height, x, y + h - 1, w, 1, color);
-    fill_rect(rgba, width, height, x, y, 1, h, color);
-    fill_rect(rgba, width, height, x + w - 1, y, 1, h, color);
+    fill_rect(c, x, y, w, 1, color);
+    fill_rect(c, x, y + h - 1, w, 1, color);
+    fill_rect(c, x, y, 1, h, color);
+    fill_rect(c, x + w - 1, y, 1, h, color);
 }
 
 fn draw_text_clipped(
-    rgba: &mut [u8],
-    width: u32,
-    height: u32,
+    c: &mut Canvas<'_>,
     x: i32,
     y: i32,
     text: &str,
@@ -364,7 +298,7 @@ fn draw_text_clipped(
 ) {
     for (i, ch) in text.chars().take(max_chars).enumerate() {
         let gx = x + (i as i32) * 8;
-        if gx + 8 <= 0 || gx >= width as i32 {
+        if gx + 8 <= 0 || gx >= c.width as i32 {
             continue;
         }
         let glyph = glyph_8x8(ch);
@@ -374,7 +308,7 @@ fn draw_text_clipped(
             }
             for col in 0..8 {
                 if (bits & (0x80 >> col)) != 0 {
-                    blend_pixel(rgba, width, height, gx + col, y + row as i32, color);
+                    blend_pixel(c, gx + col, y + row as i32, color);
                 }
             }
         }
@@ -503,7 +437,7 @@ mod tests {
         let mut standard = vec![0u8; 512 * 512 * 4];
         draw_qa_overlay(&mut standard, 512, 512, &telemetry);
         assert!(
-            standard.chunks_exact(4).any(|p| p != [0, 0, 0, 0]),
+            standard.iter().any(|&b| b != 0),
             "standard 512x512 frame should have non-empty HUD pixels"
         );
 
@@ -517,7 +451,7 @@ mod tests {
         let mut small = vec![0u8; 64 * 64 * 4];
         draw_qa_overlay(&mut small, 64, 64, &telemetry);
         assert!(
-            small.chunks_exact(4).any(|p| p != [0, 0, 0, 0]),
+            small.iter().any(|&b| b != 0),
             "64x64 frame should still draw clipped HUD safely"
         );
     }
