@@ -329,4 +329,29 @@ mod tests {
         assert_eq!(img.dimensions(), (64, 64));
         assert_ne!(img.get_pixel(32, 32).0, img.get_pixel(0, 0).0);
     }
+
+    #[test]
+    fn large_rig_500_bones_renders_without_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        let mut scene = RenderScene::placeholder_scene();
+        scene.bone_matrices = vec![Mat4::IDENTITY.to_cols_array_2d(); 500];
+        scene.vertices[0].joints = [438, 499, 0, 0];
+        scene.vertices[0].weights = [0.5, 0.5, 0.0, 0.0];
+
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+        let img = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 32, 32)
+            .expect("500-bone render");
+        assert_eq!(img.dimensions(), (32, 32));
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error for 500-bone rig: {validation_err:?}"
+        );
+    }
 }
