@@ -416,11 +416,7 @@ mod tests {
             translate: true,
             local: false,
         });
-        let skel = Skeleton::new(vec![
-            BoneDef::new("driver", None, Vec3::ZERO),
-            follower,
-        ])
-        .unwrap();
+        let skel = Skeleton::new(vec![BoneDef::new("driver", None, Vec3::ZERO), follower]).unwrap();
 
         let mut poses = vec![BonePose::default(); 2];
         poses[0].rotation = Quat::from_rotation_y(FRAC_PI_2);

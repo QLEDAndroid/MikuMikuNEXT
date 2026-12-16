@@ -63,10 +63,12 @@ pub fn solve_ik_chain(skeleton: &Skeleton, chain: &IkChain, state: &mut Skeleton
             let dir_target = to_target / len_target;
 
             let delta_world = clamped_rotation_arc(dir_eff, dir_target, max_step);
-            let parent_rot = skeleton.bones()[link.bone].parent.map_or(Quat::IDENTITY, |p| {
-                let (_, rot, _) = state.world_matrices[p].to_scale_rotation_translation();
-                rot.normalize()
-            });
+            let parent_rot = skeleton.bones()[link.bone]
+                .parent
+                .map_or(Quat::IDENTITY, |p| {
+                    let (_, rot, _) = state.world_matrices[p].to_scale_rotation_translation();
+                    rot.normalize()
+                });
             let delta_local = (parent_rot.inverse() * delta_world * parent_rot).normalize();
             let mut next_local = (delta_local * state.local_rotations[link.bone]).normalize();
 

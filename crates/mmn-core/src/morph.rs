@@ -230,7 +230,9 @@ fn apply_morph_recursive(
         MorphKind::Material(offsets) => {
             for o in offsets {
                 match o.material {
-                    Some(mat_idx) => apply_material_offset(target, mat_idx, o.op, &o.values, weight),
+                    Some(mat_idx) => {
+                        apply_material_offset(target, mat_idx, o.op, &o.values, weight)
+                    }
                     None => {
                         for mat_idx in 0..target.material_mul.len() {
                             apply_material_offset(target, mat_idx, o.op, &o.values, weight);
@@ -252,7 +254,8 @@ fn apply_morph_recursive(
         }
         MorphKind::Flip(children) => {
             if !children.is_empty() && weight > 0.0 {
-                let idx = ((weight * children.len() as f32).floor() as usize).min(children.len() - 1);
+                let idx =
+                    ((weight * children.len() as f32).floor() as usize).min(children.len() - 1);
                 let child = children[idx];
                 apply_morph_recursive(morphs, child.morph, child.weight, depth + 1, target);
             }
@@ -346,7 +349,9 @@ mod tests {
         // Group drove vertex 1 by 0.5 * 2.0 = 1.0
         assert!((target.vertex_offsets[1] - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-5);
         // Group drove bone 0 by 0.5
-        assert!((target.bone_poses[0].morph_translation - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+        assert!(
+            (target.bone_poses[0].morph_translation - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5
+        );
         assert!(
             target.bone_poses[0]
                 .morph_rotation
