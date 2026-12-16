@@ -852,7 +852,6 @@ fn read_f32_array<const N: usize>(
     Ok(values)
 }
 
-
 fn read_i32_array<const N: usize>(
     reader: &mut SafeReader<'_>,
     what: &'static str,
