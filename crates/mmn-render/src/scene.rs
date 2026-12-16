@@ -92,11 +92,7 @@ pub struct RenderScene {
 }
 
 impl RenderScene {
-    pub fn from_pmx(
-        model: &PmxModel,
-        skeleton: &SkeletonState,
-        base_dir: Option<&Path>,
-    ) -> Self {
+    pub fn from_pmx(model: &PmxModel, skeleton: &SkeletonState, base_dir: Option<&Path>) -> Self {
         let mut bounds_min = Vec3::splat(f32::INFINITY);
         let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
 
@@ -219,15 +215,13 @@ impl RenderScene {
 fn skin_to_joints_weights(skin: &PmxSkin) -> ([u32; 4], [f32; 4]) {
     match *skin {
         PmxSkin::Bdef1 { bone } => ([bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
-        PmxSkin::Bdef2 { bones, weight } => (
-            [bones[0], bones[1], 0, 0],
-            [weight, 1.0 - weight, 0.0, 0.0],
-        ),
+        PmxSkin::Bdef2 { bones, weight } => {
+            ([bones[0], bones[1], 0, 0], [weight, 1.0 - weight, 0.0, 0.0])
+        }
         PmxSkin::Bdef4 { bones, weights } | PmxSkin::Qdef { bones, weights } => (bones, weights),
         // Batch 1 SDEF fallback to linear blend skinning.
-        PmxSkin::Sdef { bones, weight, .. } => (
-            [bones[0], bones[1], 0, 0],
-            [weight, 1.0 - weight, 0.0, 0.0],
-        ),
+        PmxSkin::Sdef { bones, weight, .. } => {
+            ([bones[0], bones[1], 0, 0], [weight, 1.0 - weight, 0.0, 0.0])
+        }
     }
 }

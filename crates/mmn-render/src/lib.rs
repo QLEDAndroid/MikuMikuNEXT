@@ -137,9 +137,7 @@ mod tests {
                 sphere_path: None,
                 environment_mode: 0,
             }],
-            bone_matrices: vec![
-                Mat4::from_translation(Vec3::new(0.0, 0.2, 0.0)).to_cols_array_2d(),
-            ],
+            bone_matrices: vec![Mat4::from_translation(Vec3::new(0.0, 0.2, 0.0)).to_cols_array_2d()],
             morph_deltas: vec![[0.0; 4]; 4],
             bounds_min: Vec3::new(-1.0, -1.0, 0.0),
             bounds_max: Vec3::new(1.0, 1.0, 0.0),

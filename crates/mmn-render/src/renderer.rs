@@ -46,8 +46,7 @@ pub struct GpuScene {
 impl GpuScene {
     /// Updates morph deltas and bone skinning matrices on the GPU without reallocating buffers.
     pub fn update_pose(&self, queue: &wgpu::Queue, scene: &RenderScene) {
-        if !scene.morph_deltas.is_empty()
-            && scene.morph_deltas.len() == self.vertex_count as usize
+        if !scene.morph_deltas.is_empty() && scene.morph_deltas.len() == self.vertex_count as usize
         {
             queue.write_buffer(
                 &self.morph_delta_buf,
@@ -305,8 +304,7 @@ impl MmdRenderer {
             contents: bytemuck::cast_slice(bones),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
-        let skinned_size =
-            (base_verts.len() * std::mem::size_of::<SkinnedVertex>()).max(48) as u64;
+        let skinned_size = (base_verts.len() * std::mem::size_of::<SkinnedVertex>()).max(48) as u64;
         let skinned_vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mmn-skinned-verts"),
             size: skinned_size,
