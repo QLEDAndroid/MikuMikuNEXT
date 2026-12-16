@@ -437,6 +437,7 @@ impl MmdRenderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_scene_passes(
         &self,
         queue: &wgpu::Queue,
