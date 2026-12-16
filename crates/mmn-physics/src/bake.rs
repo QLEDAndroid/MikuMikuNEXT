@@ -106,11 +106,9 @@ where
                 continue;
             }
             let (_, local_rot, local_pos) = local_mat.to_scale_rotation_translation();
-            let rest_offset = bone_def
-                .parent
-                .map_or(bone_def.bind_position, |p| {
-                    bone_def.bind_position - skeleton.bones()[p].bind_position
-                });
+            let rest_offset = bone_def.parent.map_or(bone_def.bind_position, |p| {
+                bone_def.bind_position - skeleton.bones()[p].bind_position
+            });
             let translation = if mode == BodyMode::DynamicBonePos {
                 Vec3::ZERO
             } else {

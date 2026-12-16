@@ -190,10 +190,10 @@ impl PmxPhysicsRig {
     }
 
     /// Returns an iterator of `(handle, bone_index, mode)` for all bound bodies.
-    pub(crate) fn bound_bodies(&self) -> impl Iterator<Item = (BodyHandle, Option<usize>, BodyMode)> + '_ {
-        self.bodies
-            .iter()
-            .map(|b| (b.handle, b.bone_index, b.mode))
+    pub(crate) fn bound_bodies(
+        &self,
+    ) -> impl Iterator<Item = (BodyHandle, Option<usize>, BodyMode)> + '_ {
+        self.bodies.iter().map(|b| (b.handle, b.bone_index, b.mode))
     }
 
     /// Teleports all rigid bodies to match `state` and zeros their velocities.

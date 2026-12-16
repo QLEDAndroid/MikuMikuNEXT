@@ -476,7 +476,10 @@ fn thousand_frame_skirt_and_twintail_stress_test() {
 
         let pelvis_pos = state.world_position(0);
         for (i, wm) in state.world_matrices.iter().enumerate() {
-            assert!(wm.is_finite(), "non-finite world matrix at frame {frame} bone {i}");
+            assert!(
+                wm.is_finite(),
+                "non-finite world matrix at frame {frame} bone {i}"
+            );
             let dist = (wm.w_axis.truncate() - pelvis_pos).length();
             assert!(
                 dist < 30.0,
