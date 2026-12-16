@@ -78,10 +78,7 @@ mod tests {
     #[test]
     fn decodes_utf16le_and_rejects_odd_lengths() {
         let bytes = [0x1D, 0x30, 0x4A, 0x30];
-        assert_eq!(
-            decode_utf16le(&bytes, "name").unwrap(),
-            "\u{301D}\u{304A}"
-        );
+        assert_eq!(decode_utf16le(&bytes, "name").unwrap(), "\u{301D}\u{304A}");
         assert_eq!(
             decode_utf16le(&bytes[..3], "name"),
             Err(FormatError::InvalidUtf16("name"))
