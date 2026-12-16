@@ -5,6 +5,8 @@
 
 pub mod encoding;
 pub mod error;
+pub mod pmd;
+pub mod pmx;
 pub mod reader;
 
 pub use error::{FormatError, FormatResult};

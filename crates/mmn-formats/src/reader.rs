@@ -36,6 +36,11 @@ pub struct Limits {
     pub max_string_bytes: usize,
     pub max_ik_links: usize,
     pub max_morph_offsets: usize,
+    pub max_display_frames: usize,
+    pub max_display_items: usize,
+    pub max_soft_bodies: usize,
+    pub max_anchors: usize,
+    pub max_pins: usize,
 }
 
 impl Default for Limits {
@@ -54,6 +59,11 @@ impl Default for Limits {
             max_string_bytes: 1024 * 1024,
             max_ik_links: 256,
             max_morph_offsets: 2_000_000,
+            max_display_frames: 16_384,
+            max_display_items: 16_384,
+            max_soft_bodies: 4_096,
+            max_anchors: 65_536,
+            max_pins: 65_536,
         }
     }
 }

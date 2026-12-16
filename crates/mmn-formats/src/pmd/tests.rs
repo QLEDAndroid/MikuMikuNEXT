@@ -1,0 +1,222 @@
+//! Unit tests for the PMD reader.
+
+use super::*;
+use crate::error::FormatError;
+use crate::reader::Limits;
+
+fn push_u8(out: &mut Vec<u8>, value: u8) {
+    out.push(value);
+}
+
+fn push_u16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_i16(out: &mut Vec<u8>, value: i16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_f32(out: &mut Vec<u8>, value: f32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_vec2(out: &mut Vec<u8>, values: [f32; 2]) {
+    for value in values {
+        push_f32(out, value);
+    }
+}
+
+fn push_vec3(out: &mut Vec<u8>, values: [f32; 3]) {
+    for value in values {
+        push_f32(out, value);
+    }
+}
+
+fn push_vec4(out: &mut Vec<u8>, values: [f32; 4]) {
+    for value in values {
+        push_f32(out, value);
+    }
+}
+
+/// Writes `text` into a fixed-width, NUL-padded field.
+fn push_fixed(out: &mut Vec<u8>, text: &[u8], len: usize) {
+    assert!(text.len() <= len);
+    out.extend_from_slice(text);
+    out.resize(out.len() + (len - text.len()), 0);
+}
+
+fn push_header(out: &mut Vec<u8>) {
+    out.extend_from_slice(&MAGIC);
+    push_f32(out, VERSION);
+    push_fixed(out, b"model", NAME_BYTES);
+    push_fixed(out, b"comment", COMMENT_BYTES);
+}
+
+/// Header plus one vertex, one triangle, one material, one bone, and no
+/// optional sections.
+fn minimal_pmd() -> Vec<u8> {
+    let mut out = Vec::new();
+    push_header(&mut out);
+
+    push_u32(&mut out, 1); // vertices
+    push_vec3(&mut out, [1.0, 2.0, 3.0]);
+    push_vec3(&mut out, [0.0, 1.0, 0.0]);
+    push_vec2(&mut out, [0.25, 0.75]);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, u16::MAX);
+    push_u8(&mut out, 50);
+    push_u8(&mut out, 1);
+
+    push_u32(&mut out, 3); // face indices
+    for _ in 0..3 {
+        push_u16(&mut out, 0);
+    }
+
+    push_u32(&mut out, 1); // materials
+    push_vec4(&mut out, [1.0, 1.0, 1.0, 1.0]);
+    push_f32(&mut out, 5.0);
+    push_vec3(&mut out, [0.0, 0.0, 0.0]);
+    push_vec3(&mut out, [0.5, 0.5, 0.5]);
+    push_u8(&mut out, 0xFF); // toon index -1
+    push_u8(&mut out, 1);
+    push_u32(&mut out, 3); // face indices for this material
+    push_fixed(&mut out, b"tex.bmp", TEXTURE_BYTES);
+
+    push_u16(&mut out, 1); // bones
+    push_fixed(&mut out, b"center", NAME_BYTES);
+    push_i16(&mut out, -1);
+    push_i16(&mut out, -1);
+    push_u8(&mut out, 0);
+    push_i16(&mut out, -1);
+    push_vec3(&mut out, [0.0, 0.0, 0.0]);
+
+    push_u16(&mut out, 0); // iks
+    push_u16(&mut out, 0); // morphs
+    push_u8(&mut out, 0); // morph frames
+    push_u8(&mut out, 0); // bone frame names
+    push_u32(&mut out, 0); // bone frames
+    push_u8(&mut out, 0); // english
+
+    for _ in 0..TOON_SLOT_COUNT {
+        push_fixed(&mut out, b"", TOON_TEXTURE_BYTES);
+    }
+    push_u32(&mut out, 0); // rigid bodies
+    push_u32(&mut out, 0); // constraints
+    out
+}
+
+#[test]
+fn parses_minimal_model() {
+    let model = parse(&minimal_pmd(), &Limits::default()).unwrap();
+    assert_eq!(model.header.version, VERSION);
+    assert_eq!(model.header.name, "model");
+    assert_eq!(model.header.comment, "comment");
+
+    assert_eq!(model.vertices.len(), 1);
+    let vertex = model.vertices[0];
+    assert_eq!(vertex.position, [1.0, 2.0, 3.0]);
+    assert_eq!(vertex.weight, 0.5);
+    assert_eq!(vertex.secondary_bone(), None);
+
+    assert_eq!(model.faces, vec![[0, 0, 0]]);
+    assert_eq!(model.materials.len(), 1);
+    assert_eq!(model.materials[0].toon_index, -1);
+    assert_eq!(model.materials[0].texture, "tex.bmp");
+    assert_eq!(model.materials[0].face_index_count, 3);
+
+    assert_eq!(model.bones.len(), 1);
+    assert_eq!(model.bones[0].parent, None);
+    assert_eq!(model.bones[0].tail, None);
+    assert_eq!(model.bones[0].ik, None);
+    assert!(model.english.is_none());
+    assert_eq!(model.toon_textures.len(), TOON_SLOT_COUNT);
+    assert_eq!(model.material_index_count(), 3);
+}
+
+#[test]
+fn decodes_english_section() {
+    let mut out = Vec::new();
+    push_header(&mut out);
+    push_u32(&mut out, 0); // vertices
+    push_u32(&mut out, 0); // faces
+    push_u32(&mut out, 0); // materials
+    push_u16(&mut out, 0); // bones
+    push_u16(&mut out, 0); // iks
+    push_u16(&mut out, 0); // morphs
+    push_u8(&mut out, 0); // morph frames
+    push_u8(&mut out, 0); // bone frame names
+    push_u32(&mut out, 0); // bone frames
+    push_u8(&mut out, 1); // english present
+    push_fixed(&mut out, b"ModelEn", NAME_BYTES);
+    push_fixed(&mut out, b"CommentEn", COMMENT_BYTES);
+    for _ in 0..TOON_SLOT_COUNT {
+        push_fixed(&mut out, b"", TOON_TEXTURE_BYTES);
+    }
+    push_u32(&mut out, 0);
+    push_u32(&mut out, 0);
+
+    let model = parse(&out, &Limits::default()).unwrap();
+    let english = model.english.expect("english block");
+    assert_eq!(english.name, "ModelEn");
+    assert_eq!(english.comment, "CommentEn");
+    assert!(english.bone_names.is_empty());
+}
+
+#[test]
+fn rejects_bad_magic() {
+    let mut bytes = minimal_pmd();
+    bytes[0] = b'X';
+    assert_eq!(
+        parse(&bytes, &Limits::default()),
+        Err(FormatError::InvalidHeader)
+    );
+}
+
+#[test]
+fn rejects_unsupported_version() {
+    let mut bytes = minimal_pmd();
+    bytes[3..7].copy_from_slice(&3.0f32.to_le_bytes());
+    assert_eq!(
+        parse(&bytes, &Limits::default()),
+        Err(FormatError::Unsupported("PMD version"))
+    );
+}
+
+#[test]
+fn enforces_vertex_limit() {
+    let limits = Limits {
+        max_vertices: 0,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        parse(&minimal_pmd(), &limits),
+        Err(FormatError::CountLimitExceeded { .. })
+    ));
+}
+
+#[test]
+fn rejects_material_face_count_not_multiple_of_three() {
+    let mut bytes = minimal_pmd();
+    // Offset of the material face count:
+    // header (283) + vertex block (42) + face block (10) + material prefix (50).
+    const MATERIAL_FACE_COUNT: usize = 385;
+    bytes[MATERIAL_FACE_COUNT..MATERIAL_FACE_COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    assert_eq!(
+        parse(&bytes, &Limits::default()),
+        Err(FormatError::Malformed("PMD material face count"))
+    );
+}
+
+#[test]
+fn truncation_is_reported_as_eof() {
+    let bytes = minimal_pmd();
+    let truncated = &bytes[..bytes.len() - 1];
+    assert!(matches!(
+        parse(truncated, &Limits::default()),
+        Err(FormatError::UnexpectedEof(_))
+    ));
+}
