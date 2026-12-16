@@ -201,7 +201,7 @@ fn parses_populated_pmx_2_0() {
 
     assert_eq!(model.bones.len(), 1);
     assert_eq!(model.bones[0].parent, None);
-    assert_eq!(model.bones[0].tail, PmxBoneTail::Bone(0));
+    assert_eq!(model.bones[0].tail, PmxBoneTail::Bone(Some(0)));
     assert!(!model.bones[0].is_visible());
 
     assert_eq!(model.morphs.len(), 1);
@@ -209,6 +209,35 @@ fn parses_populated_pmx_2_0() {
 
     assert_eq!(model.display_frames.len(), 1);
     assert_eq!(model.display_frames[0].items, vec![PmxDisplayItem::Bone(0)]);
+}
+
+#[test]
+fn parses_pmx_bone_indexed_tail_minus_one() {
+    let mut out = Vec::new();
+    push_header(&mut out, 2.0, 0, SIZES);
+    push_i32(&mut out, 0); // vertices
+    push_i32(&mut out, 0); // faces
+    push_i32(&mut out, 0); // textures
+    push_i32(&mut out, 0); // materials
+
+    push_i32(&mut out, 1); // 1 bone
+    push_text(&mut out, 0, "tail_none");
+    push_text(&mut out, 0, "TailNone");
+    push_vec3(&mut out, [0.0, 0.0, 0.0]);
+    push_u8(&mut out, 0xFF); // parent = -1
+    push_i32(&mut out, 0); // layer
+    push_u16(&mut out, bone_flags::INDEXED_TAIL);
+    push_u8(&mut out, 0xFF); // tail = -1
+
+    push_i32(&mut out, 0); // morphs
+    push_i32(&mut out, 0); // display frames
+    push_i32(&mut out, 0); // rigid bodies
+    push_i32(&mut out, 0); // joints
+
+    let model = parse(&out, &Limits::default()).expect("parse bone with -1 tail");
+    assert_eq!(model.bones.len(), 1);
+    assert_eq!(model.bones[0].parent, None);
+    assert_eq!(model.bones[0].tail, PmxBoneTail::Bone(None));
 }
 
 #[test]

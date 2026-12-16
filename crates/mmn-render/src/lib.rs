@@ -1,7 +1,27 @@
 //! Built-in Raycast deferred PBR + anime/NPR renderer (`wgpu` / WGSL)
 //! and `ray-mmd-reforge` compatibility importer (`ray.conf`, controller `.pmx`, `material_*.fx`).
 
+pub mod camera;
+pub mod context;
+pub mod renderer;
+pub mod scene;
+
+use std::path::Path;
+
+use image::RgbaImage;
+use mmn_core::SkeletonState;
+use mmn_formats::pmd::PmdModel;
+use mmn_formats::pmx::PmxModel;
 use serde::{Deserialize, Serialize};
+
+pub use camera::OrbitCamera;
+pub use context::{RenderContext, RenderError};
+pub use glam;
+pub use image;
+pub use pollster;
+pub use renderer::{GpuScene, MmdRenderer};
+pub use scene::{BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
+pub use wgpu;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToneMapMode {
@@ -34,5 +54,304 @@ impl Default for RaycastSettings {
             exposure: 1.0,
             tonemap: ToneMapMode::Aces,
         }
+    }
+}
+
+/// Renders a single headless PNG snapshot of a pre-built `RenderScene`.
+pub fn render_scene_snapshot(
+    scene: &RenderScene,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, RenderError> {
+    let ctx = RenderContext::new_headless()?;
+    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let gpu_scene = renderer.upload_scene(&ctx, scene);
+    let camera = OrbitCamera::frame_bounds(
+        scene.bounds_min,
+        scene.bounds_max,
+        width as f32 / height.max(1) as f32,
+    );
+    renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)
+}
+
+/// Renders a single headless PNG snapshot of a PMX model framed by an orbit camera.
+pub fn render_pmx_snapshot(
+    model: &PmxModel,
+    skeleton: &SkeletonState,
+    base_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, RenderError> {
+    let scene = RenderScene::from_pmx(model, skeleton, base_dir);
+    render_scene_snapshot(&scene, width, height)
+}
+
+/// Renders a single headless PNG snapshot of a PMD model framed by an orbit camera.
+pub fn render_pmd_snapshot(
+    model: &PmdModel,
+    skeleton: &SkeletonState,
+    base_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, RenderError> {
+    let scene = RenderScene::from_pmd(model, skeleton, base_dir);
+    render_scene_snapshot(&scene, width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat4, Vec3};
+    use image::ImageFormat;
+    use std::io::Cursor;
+
+    #[test]
+    fn headless_rigged_quad_renders_png_without_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        let vertices = vec![
+            BaseVertex {
+                pos_edge: [-1.0, -1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [0.0, 1.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [-1.0, 1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [0.0, 0.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [1.0, 1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [1.0, 0.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [1.0, -1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [1.0, 1.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+        ];
+
+        let scene = RenderScene {
+            vertices,
+            indices: vec![0, 1, 2, 0, 2, 3],
+            materials: vec![RenderMaterial {
+                diffuse: [0.2, 0.85, 0.75, 1.0],
+                specular: [0.2, 0.2, 0.2],
+                specularity: 16.0,
+                ambient: [0.4, 0.4, 0.4],
+                edge_color: [0.0, 0.0, 0.0, 1.0],
+                edge_scale: 1.0,
+                double_sided: true,
+                draw_edge: true,
+                index_offset: 0,
+                index_count: 6,
+                texture_path: None,
+                toon_path: None,
+                internal_toon: None,
+                sphere_path: None,
+                environment_mode: 0,
+            }],
+            bone_matrices: vec![Mat4::from_translation(Vec3::new(0.0, 0.2, 0.0)).to_cols_array_2d()],
+            morph_deltas: vec![[0.0; 4]; 4],
+            bounds_min: Vec3::new(-1.0, -1.0, 0.0),
+            bounds_max: Vec3::new(1.0, 1.0, 0.0),
+        };
+
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+        let img = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 128, 128)
+            .expect("render_to_image");
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error: {validation_err:?}"
+        );
+
+        let center = img.get_pixel(64, 64).0;
+        let corner = img.get_pixel(0, 0).0;
+        assert_ne!(
+            center, corner,
+            "expected rendered quad at center ({center:?}) to differ from background ({corner:?})"
+        );
+
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .expect("encode PNG");
+        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn hundred_cycle_load_unload_has_no_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        for i in 0..100 {
+            let mut scene = RenderScene::placeholder_scene();
+            scene.morph_deltas[0] = [0.0, (i % 5) as f32 * 0.05, 0.0, 0.0];
+            let gpu_scene = renderer.upload_scene(&ctx, &scene);
+            let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+            let img = renderer
+                .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
+                .expect("render cycle");
+            assert_eq!(img.dimensions(), (64, 64));
+            drop(gpu_scene);
+        }
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error across 100 cycles: {validation_err:?}"
+        );
+    }
+
+    #[test]
+    fn edge_cases_empty_non64_zeroweight_missing_tex() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        // 1. Empty mesh (0 vertices, 0 indices, 0 materials)
+        let empty = RenderScene {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            materials: Vec::new(),
+            bone_matrices: Vec::new(),
+            morph_deltas: Vec::new(),
+            bounds_min: Vec3::ZERO,
+            bounds_max: Vec3::ONE,
+        };
+        let gpu_empty = renderer.upload_scene(&ctx, &empty);
+        let cam = OrbitCamera::default();
+        let img_empty = renderer
+            .render_to_image(&ctx, &gpu_empty, &cam, 32, 32)
+            .expect("empty render");
+        assert_eq!(img_empty.dimensions(), (32, 32));
+
+        // 2. Non-multiple-of-64 vertices (5), zero-weight vertex, missing texture fallback
+        let mut non64 = RenderScene::placeholder_scene();
+        non64.vertices.push(BaseVertex {
+            pos_edge: [0.0, 1.0, 0.0, 1.0],
+            normal_pad: [0.0, 0.0, -1.0, 0.0],
+            uv_pad: [0.5, 0.5, 0.0, 0.0],
+            joints: [999, 0, 0, 0],
+            weights: [0.0; 4],
+        });
+        non64.morph_deltas.push([0.0; 4]);
+        non64.materials[0].texture_path = Some("nonexistent_missing_tex_12345.png".into());
+        let gpu_non64 = renderer.upload_scene(&ctx, &non64);
+        let img_non64 = renderer
+            .render_to_image(&ctx, &gpu_non64, &cam, 32, 32)
+            .expect("non-64 render");
+        assert_eq!(img_non64.dimensions(), (32, 32));
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error in edge cases: {validation_err:?}"
+        );
+    }
+
+    #[test]
+    fn headless_pmd_model_renders_png_without_validation_errors() {
+        use mmn_formats::pmd::{PmdHeader, PmdMaterial, PmdVertex};
+
+        let pmd = PmdModel {
+            header: PmdHeader {
+                version: 2.0,
+                name: "TestPMD".into(),
+                comment: String::new(),
+            },
+            vertices: vec![
+                PmdVertex {
+                    position: [-1.0, -1.0, 0.0],
+                    normal: [0.0, 0.0, -1.0],
+                    uv: [0.0, 1.0],
+                    bone_indices: [0, u16::MAX],
+                    weight: 1.0,
+                    edge: 0,
+                },
+                PmdVertex {
+                    position: [0.0, 1.0, 0.0],
+                    normal: [0.0, 0.0, -1.0],
+                    uv: [0.5, 0.0],
+                    bone_indices: [0, u16::MAX],
+                    weight: 1.0,
+                    edge: 0,
+                },
+                PmdVertex {
+                    position: [1.0, -1.0, 0.0],
+                    normal: [0.0, 0.0, -1.0],
+                    uv: [1.0, 1.0],
+                    bone_indices: [0, u16::MAX],
+                    weight: 1.0,
+                    edge: 0,
+                },
+            ],
+            faces: vec![[0, 1, 2]],
+            materials: vec![PmdMaterial {
+                diffuse: [0.3, 0.8, 0.9, 1.0],
+                specular: [0.2, 0.2, 0.2],
+                shininess: 8.0,
+                ambient: [0.4, 0.4, 0.4],
+                toon_index: -1,
+                edge: 1,
+                face_index_count: 3,
+                texture: String::new(),
+            }],
+            bones: Vec::new(),
+            iks: Vec::new(),
+            morphs: Vec::new(),
+            morph_frames: Vec::new(),
+            bone_frame_names: Vec::new(),
+            bone_frames: Vec::new(),
+            english: None,
+            toon_textures: Vec::new(),
+            rigid_bodies: Vec::new(),
+            constraints: Vec::new(),
+        };
+        let skeleton = SkeletonState::new(0);
+        let img = render_pmd_snapshot(&pmd, &skeleton, None, 64, 64).expect("pmd snapshot");
+        assert_eq!(img.dimensions(), (64, 64));
+        assert_ne!(img.get_pixel(32, 32).0, img.get_pixel(0, 0).0);
+    }
+
+    #[test]
+    fn large_rig_500_bones_renders_without_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        let mut scene = RenderScene::placeholder_scene();
+        scene.bone_matrices = vec![Mat4::IDENTITY.to_cols_array_2d(); 500];
+        scene.vertices[0].joints = [438, 499, 0, 0];
+        scene.vertices[0].weights = [0.5, 0.5, 0.0, 0.0];
+
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+        let img = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 32, 32)
+            .expect("500-bone render");
+        assert_eq!(img.dimensions(), (32, 32));
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error for 500-bone rig: {validation_err:?}"
+        );
     }
 }

@@ -342,7 +342,7 @@ fn parse_bones(
         let flags = reader.read_u16("PMX bone flags")?;
 
         let tail = if flags & bone_flags::INDEXED_TAIL != 0 {
-            PmxBoneTail::Bone(required_ref(reader, sizes.bone, "PMX bone tail")?)
+            PmxBoneTail::Bone(reader.read_pmx_signed_index(sizes.bone, "PMX bone tail")?)
         } else {
             PmxBoneTail::Offset(reader.read_vec3("PMX bone tail offset")?)
         };
@@ -350,7 +350,7 @@ fn parse_bones(
         let inherit =
             if flags & (bone_flags::INHERIT_ROTATION | bone_flags::INHERIT_TRANSLATION) != 0 {
                 Some(PmxInherit {
-                    parent: required_ref(reader, sizes.bone, "PMX bone inherit parent")?,
+                    parent: reader.read_pmx_signed_index(sizes.bone, "PMX bone inherit parent")?,
                     weight: reader.read_f32("PMX bone inherit weight")?,
                 })
             } else {
@@ -407,7 +407,7 @@ fn parse_ik(
     header: &PmxHeader,
     limits: &Limits,
 ) -> FormatResult<PmxIk> {
-    let target = required_ref(reader, header.globals.index_sizes.bone, "PMX IK target")?;
+    let target = reader.read_pmx_signed_index(header.globals.index_sizes.bone, "PMX IK target")?;
     let loop_count = reader.read_i32("PMX IK loop count")?;
     let limit_radians = reader.read_f32("PMX IK limit")?;
     let link_count = reader.read_count(limits.max_ik_links, "PMX IK links")?;

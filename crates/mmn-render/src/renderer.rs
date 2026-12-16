@@ -1,0 +1,778 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+use image::RgbaImage;
+use wgpu::util::DeviceExt;
+
+use crate::camera::OrbitCamera;
+use crate::context::{RenderContext, RenderError};
+use crate::scene::{BaseVertex, RenderScene, SkinnedVertex};
+
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct CameraUniform {
+    view_proj: [[f32; 4]; 4],
+    view: [[f32; 4]; 4],
+    eye_edge: [f32; 4],
+    light_dir_pad: [f32; 4],
+}
+
+pub struct GpuMaterial {
+    _uniform_buf: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    double_sided: bool,
+    draw_edge: bool,
+    index_offset: u32,
+    index_count: u32,
+}
+
+pub struct GpuScene {
+    pub vertex_count: u32,
+    pub index_count: u32,
+    _base_vertex_buf: wgpu::Buffer,
+    morph_delta_buf: wgpu::Buffer,
+    bone_matrix_buf: wgpu::Buffer,
+    skinned_vertex_buf: wgpu::Buffer,
+    index_buf: wgpu::Buffer,
+    skin_bind_group: wgpu::BindGroup,
+    materials: Vec<GpuMaterial>,
+    bone_capacity: usize,
+}
+
+impl GpuScene {
+    /// Updates morph deltas and bone skinning matrices on the GPU without reallocating buffers.
+    pub fn update_pose(&self, queue: &wgpu::Queue, scene: &RenderScene) {
+        if !scene.morph_deltas.is_empty() && scene.morph_deltas.len() == self.vertex_count as usize
+        {
+            queue.write_buffer(
+                &self.morph_delta_buf,
+                0,
+                bytemuck::cast_slice(&scene.morph_deltas),
+            );
+        }
+        let count = scene.bone_matrices.len().min(self.bone_capacity);
+        if count > 0 {
+            queue.write_buffer(
+                &self.bone_matrix_buf,
+                0,
+                bytemuck::cast_slice(&scene.bone_matrices[..count]),
+            );
+        }
+    }
+}
+
+pub struct MmdRenderer {
+    skin_pipeline: wgpu::ComputePipeline,
+    skin_bgl: wgpu::BindGroupLayout,
+    toon_pipeline_cull_back: wgpu::RenderPipeline,
+    toon_pipeline_cull_none: wgpu::RenderPipeline,
+    edge_pipeline: wgpu::RenderPipeline,
+    material_bgl: wgpu::BindGroupLayout,
+    camera_buf: wgpu::Buffer,
+    camera_bg: wgpu::BindGroup,
+    default_white_view: wgpu::TextureView,
+    default_toon_view: wgpu::TextureView,
+    default_black_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    pub color_format: wgpu::TextureFormat,
+}
+
+impl MmdRenderer {
+    pub fn new(ctx: &RenderContext, color_format: wgpu::TextureFormat) -> Self {
+        let device = &ctx.device;
+        let queue = &ctx.queue;
+
+        let skin_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-skin-bgl"),
+            entries: &[
+                storage_entry(0, true),
+                storage_entry(1, true),
+                storage_entry(2, true),
+                storage_entry(3, false),
+            ],
+        });
+
+        let skin_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mmn-skin-morph-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/skin_morph.wgsl").into()),
+        });
+        let skin_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mmn-skin-layout"),
+            bind_group_layouts: &[&skin_bgl],
+            push_constant_ranges: &[],
+        });
+        let skin_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("mmn-skin-pipeline"),
+            layout: Some(&skin_layout),
+            module: &skin_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-camera-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let material_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-material-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                tex_entry(1),
+                tex_entry(2),
+                tex_entry(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let toon_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mmn-toon-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/toon.wgsl").into()),
+        });
+        let render_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mmn-render-layout"),
+            bind_group_layouts: &[&camera_bgl, &material_bgl],
+            push_constant_ranges: &[],
+        });
+
+        let vertex_attrs = wgpu::vertex_attr_array![
+            0 => Float32x4,
+            1 => Float32x4,
+            2 => Float32x4
+        ];
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SkinnedVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &vertex_attrs,
+        };
+
+        let toon_pipeline_cull_back = create_render_pipeline(
+            device,
+            "mmn-toon-cull-back",
+            &render_layout,
+            &toon_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            Some(wgpu::Face::Back),
+        );
+        let toon_pipeline_cull_none = create_render_pipeline(
+            device,
+            "mmn-toon-cull-none",
+            &render_layout,
+            &toon_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            None,
+        );
+        let edge_pipeline = create_render_pipeline(
+            device,
+            "mmn-edge-pipeline",
+            &render_layout,
+            &toon_shader,
+            "vs_edge",
+            "fs_edge",
+            vertex_layout,
+            color_format,
+            Some(wgpu::Face::Front),
+        );
+
+        let camera_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-camera-buf"),
+            contents: bytemuck::bytes_of(&CameraUniform {
+                view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
+                view: glam::Mat4::IDENTITY.to_cols_array_2d(),
+                eye_edge: [0.0, 0.0, -30.0, 0.02],
+                light_dir_pad: [-0.4, -0.7, 0.6, 0.0],
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let camera_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-camera-bg"),
+            layout: &camera_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buf.as_entire_binding(),
+            }],
+        });
+
+        let default_white_view = create_solid_texture(device, queue, [255, 255, 255, 255]);
+        let default_black_view = create_solid_texture(device, queue, [0, 0, 0, 255]);
+        let default_toon_view = create_default_toon_texture(device, queue);
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mmn-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        Self {
+            skin_pipeline,
+            skin_bgl,
+            toon_pipeline_cull_back,
+            toon_pipeline_cull_none,
+            edge_pipeline,
+            material_bgl,
+            camera_buf,
+            camera_bg,
+            default_white_view,
+            default_toon_view,
+            default_black_view,
+            sampler,
+            color_format,
+        }
+    }
+
+    pub fn upload_scene(&self, ctx: &RenderContext, scene: &RenderScene) -> GpuScene {
+        let device = &ctx.device;
+        let queue = &ctx.queue;
+
+        let vertex_count = scene.vertices.len() as u32;
+        let dummy_vert = [BaseVertex::zeroed()];
+        let base_verts: &[BaseVertex] = if scene.vertices.is_empty() {
+            &dummy_vert
+        } else {
+            &scene.vertices
+        };
+        let dummy_delta = [[0.0_f32; 4]];
+        let deltas: &[[f32; 4]] = if scene.morph_deltas.is_empty() {
+            &dummy_delta
+        } else {
+            &scene.morph_deltas
+        };
+        let dummy_bone = [glam::Mat4::IDENTITY.to_cols_array_2d()];
+        let bones: &[[[f32; 4]; 4]] = if scene.bone_matrices.is_empty() {
+            &dummy_bone
+        } else {
+            &scene.bone_matrices
+        };
+        let dummy_idx = [0_u32, 0, 0];
+        let indices: &[u32] = if scene.indices.is_empty() {
+            &dummy_idx
+        } else {
+            &scene.indices
+        };
+
+        let base_vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-base-verts"),
+            contents: bytemuck::cast_slice(base_verts),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let morph_delta_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-morph-deltas"),
+            contents: bytemuck::cast_slice(deltas),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let bone_matrix_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-bone-matrices"),
+            contents: bytemuck::cast_slice(bones),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let skinned_size = (base_verts.len() * std::mem::size_of::<SkinnedVertex>()).max(48) as u64;
+        let skinned_vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mmn-skinned-verts"),
+            size: skinned_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: false,
+        });
+        let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-indices"),
+            contents: bytemuck::cast_slice(indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        let skin_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-skin-bg"),
+            layout: &self.skin_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: base_vertex_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: morph_delta_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: bone_matrix_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: skinned_vertex_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut tex_cache: HashMap<PathBuf, wgpu::TextureView> = HashMap::new();
+        let mut materials = Vec::with_capacity(scene.materials.len());
+        let total_indices = scene.indices.len() as u32;
+
+        for mat in &scene.materials {
+            let clamped_offset = mat.index_offset.min(total_indices);
+            let clamped_count = mat
+                .index_count
+                .min(total_indices.saturating_sub(clamped_offset));
+            let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mmn-material-uniform"),
+                contents: bytemuck::bytes_of(&mat.to_uniform()),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let diffuse_view = mat
+                .texture_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| self.default_white_view.clone());
+            let toon_view = mat
+                .toon_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| self.default_toon_view.clone());
+            let sphere_view = mat
+                .sphere_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| self.default_black_view.clone());
+
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mmn-material-bg"),
+                layout: &self.material_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&diffuse_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&toon_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&sphere_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+
+            materials.push(GpuMaterial {
+                _uniform_buf: uniform_buf,
+                bind_group,
+                double_sided: mat.double_sided,
+                draw_edge: mat.draw_edge,
+                index_offset: clamped_offset,
+                index_count: clamped_count,
+            });
+        }
+
+        GpuScene {
+            vertex_count,
+            index_count: scene.indices.len() as u32,
+            _base_vertex_buf: base_vertex_buf,
+            morph_delta_buf,
+            bone_matrix_buf,
+            skinned_vertex_buf,
+            index_buf,
+            skin_bind_group,
+            materials,
+            bone_capacity: bones.len(),
+        }
+    }
+
+    pub fn encode_scene_passes(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        scene: &GpuScene,
+        camera: &OrbitCamera,
+    ) {
+        let eye = camera.eye_position();
+        let light_dir = Vec3::new(-0.4, -0.7, 0.6).normalize();
+        let cam_uniform = CameraUniform {
+            view_proj: camera.view_proj().to_cols_array_2d(),
+            view: camera.view_matrix().to_cols_array_2d(),
+            eye_edge: [eye.x, eye.y, eye.z, 0.02],
+            light_dir_pad: [light_dir.x, light_dir.y, light_dir.z, 0.0],
+        };
+        queue.write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&cam_uniform));
+
+        if scene.vertex_count > 0 {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("mmn-skin-morph-pass"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&self.skin_pipeline);
+            cpass.set_bind_group(0, &scene.skin_bind_group, &[]);
+            cpass.dispatch_workgroups(scene.vertex_count.div_ceil(64), 1, 1);
+        }
+
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mmn-toon-render-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        // #14161A studio background in linear space
+                        r: 0.0070,
+                        g: 0.0086,
+                        b: 0.0116,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+
+        if scene.vertex_count > 0 && scene.index_count > 0 {
+            rpass.set_bind_group(0, &self.camera_bg, &[]);
+            rpass.set_vertex_buffer(0, scene.skinned_vertex_buf.slice(..));
+            rpass.set_index_buffer(scene.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+
+            for mat in &scene.materials {
+                if mat.index_count == 0 {
+                    continue;
+                }
+                let pipeline = if mat.double_sided {
+                    &self.toon_pipeline_cull_none
+                } else {
+                    &self.toon_pipeline_cull_back
+                };
+                rpass.set_pipeline(pipeline);
+                rpass.set_bind_group(1, &mat.bind_group, &[]);
+                rpass.draw_indexed(
+                    mat.index_offset..(mat.index_offset + mat.index_count),
+                    0,
+                    0..1,
+                );
+            }
+
+            rpass.set_pipeline(&self.edge_pipeline);
+            for mat in &scene.materials {
+                if !mat.draw_edge || mat.index_count == 0 {
+                    continue;
+                }
+                rpass.set_bind_group(1, &mat.bind_group, &[]);
+                rpass.draw_indexed(
+                    mat.index_offset..(mat.index_offset + mat.index_count),
+                    0,
+                    0..1,
+                );
+            }
+        }
+    }
+
+    pub fn render_to_image(
+        &self,
+        ctx: &RenderContext,
+        scene: &GpuScene,
+        camera: &OrbitCamera,
+        width: u32,
+        height: u32,
+    ) -> Result<RgbaImage, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::InvalidDimensions(width, height));
+        }
+
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let color_tex = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-headless-color"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.color_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth_tex = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-headless-depth"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let unpadded_row = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_row = unpadded_row.div_ceil(align) * align;
+        let readback_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mmn-readback-buf"),
+            size: (padded_row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mmn-headless-encoder"),
+            });
+        self.encode_scene_passes(
+            &ctx.queue,
+            &mut encoder,
+            &color_view,
+            &depth_view,
+            scene,
+            camera,
+        );
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &color_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            extent,
+        );
+        ctx.queue.submit(Some(encoder.finish()));
+
+        let slice = readback_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        ctx.device.poll(wgpu::Maintain::Wait);
+        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
+
+        let mapped = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity((unpadded_row * height) as usize);
+        for row in 0..height as usize {
+            let start = row * padded_row as usize;
+            pixels.extend_from_slice(&mapped[start..start + unpadded_row as usize]);
+        }
+        drop(mapped);
+        readback_buf.unmap();
+
+        let img = RgbaImage::from_raw(width, height, pixels)
+            .ok_or(RenderError::InvalidDimensions(width, height))?;
+        Ok(img)
+    }
+}
+
+fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_render_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    vs_entry: &str,
+    fs_entry: &str,
+    vertex_layout: wgpu::VertexBufferLayout<'_>,
+    color_format: wgpu::TextureFormat,
+    cull_mode: Option<wgpu::Face>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vs_entry),
+            buffers: &[vertex_layout],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs_entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Cw,
+            cull_mode,
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: true,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn create_solid_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    rgba: [u8; 4],
+) -> wgpu::TextureView {
+    upload_rgba_texture(device, queue, 1, 1, &rgba)
+}
+
+fn create_default_toon_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let mut data = Vec::with_capacity(16 * 4);
+    for y in 0..16 {
+        let v = if y < 8 { 255 } else { 170 };
+        data.extend_from_slice(&[v, v, v, 255]);
+    }
+    upload_rgba_texture(device, queue, 1, 16, &data)
+}
+
+fn upload_rgba_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    data: &[u8],
+) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("mmn-texture"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn load_texture_cached(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    path: &Path,
+    cache: &mut HashMap<PathBuf, wgpu::TextureView>,
+) -> Option<wgpu::TextureView> {
+    if let Some(view) = cache.get(path) {
+        return Some(view.clone());
+    }
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let max_dim = device.limits().max_texture_dimension_2d;
+    if w == 0 || h == 0 || w > max_dim || h > max_dim {
+        return None;
+    }
+    let view = upload_rgba_texture(device, queue, w, h, img.as_raw());
+    cache.insert(path.to_path_buf(), view.clone());
+    Some(view)
+}

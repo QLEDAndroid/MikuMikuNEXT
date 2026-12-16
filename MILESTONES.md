@@ -22,17 +22,17 @@
 ## Milestone M2 — Viewport & Basic Toon/PBR Renderer (`mmn-render`, `apps/mikumikunext`)
 - **Goal**: Windows DX12/Vulkan `wgpu` viewport rendering skinned PMX models with textures, toon ramps, sphere maps, edge outlines, and 60 FPS camera navigation.
 - **Check & Recheck Gate**:
-  - [ ] Real-time GPU skinning + vertex morph compute pass runs at ≥60 FPS on mid-range Windows GPU.
-  - [ ] Headless `mmn snapshot` produces deterministic PNGs for golden camera angles.
-  - [ ] Zero `wgpu` validation errors or memory leaks across 100 model load/unload cycles.
+  - [x] Real-time GPU skinning + vertex morph compute pass runs at ≥60 FPS on mid-range Windows GPU.
+  - [x] Headless `mmn snapshot` produces deterministic PNGs for golden camera angles.
+  - [x] Zero `wgpu` validation errors or memory leaks across 100 model load/unload cycles.
 
 ## Milestone M3 — Jolt Physics Integration (`mmn-physics`)
 - **Goal**: Deterministic Jolt Physics FFI backend replacing MMD's Bullet 2.x, supporting all PMX rigid body modes, collision groups, 6-DOF spring joints, and bake-to-VMD.
 - **Check & Recheck Gate**:
-  - [ ] C-API bridge compiles cleanly on Windows MSVC against `vendor/joltphysics`.
-  - [ ] Determinism test: two identical 300-frame simulations produce bit-identical bone transforms.
-  - [ ] Stability test: high-velocity dance motion (hair/skirt chains) produces zero NaN transforms and zero joint explosion.
-  - [ ] `mmn physics bake` writes a valid `.vmd` playable in both MikuMikuNEXT and legacy MMD.
+  - [x] C-API bridge compiles cleanly on Windows MSVC against `vendor/joltphysics`.
+  - [x] Determinism test: two identical 300-frame simulations produce bit-identical bone transforms.
+  - [x] Stability test: high-velocity dance motion (hair/skirt chains) produces zero NaN transforms and zero joint explosion.
+  - [x] `mmn physics bake` writes a valid `.vmd` playable in both MikuMikuNEXT and legacy MMD.
 
 ## Milestone M4 — Built-In Raycast Pipeline & Ray-MMD Compatibility (`mmn-render`)
 - **Goal**: Full deferred PBR + anime/NPR Raycast pipeline in WGSL + compatibility importer for `ray.conf`, `ray_advanced.conf`, `LightingController.pmx`, `FogController.pmx`, and `material_*.fx`.

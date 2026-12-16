@@ -7,8 +7,8 @@
 /// Magic bytes at the start of every PMD file.
 pub const MAGIC: [u8; 3] = *b"Pmd";
 
-/// The only PMD version in the wild.
-pub const VERSION: f32 = 2.0;
+/// The standard MMD PMD format version (`1.0`).
+pub const VERSION: f32 = 1.0;
 
 /// Fixed-width Shift-JIS field sizes used by the PMD layout.
 pub const NAME_BYTES: usize = 20;

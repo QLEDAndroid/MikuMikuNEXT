@@ -121,14 +121,14 @@ pub struct PmxVertex {
 /// How a bone points at its tail.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PmxBoneTail {
-    Bone(u32),
+    Bone(Option<u32>),
     Offset([f32; 3]),
 }
 
 /// Rotation/translation inheritance from another bone (groove deform).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PmxInherit {
-    pub parent: u32,
+    pub parent: Option<u32>,
     pub weight: f32,
 }
 
@@ -149,7 +149,7 @@ pub struct PmxIkLink {
 /// IK chain attached to a bone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PmxIk {
-    pub target: u32,
+    pub target: Option<u32>,
     pub loop_count: i32,
     pub limit_radians: f32,
     pub links: Vec<PmxIkLink>,

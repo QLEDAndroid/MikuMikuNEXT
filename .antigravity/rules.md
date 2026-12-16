@@ -7,3 +7,11 @@
 5. Use `vendor/bmad-method/` for milestone story sizing and `tools/legacy-mmd/` strictly as a read-only, gitignored clean-room reference.
 6. Proactively offload heavy reasoning, deep debugging, and architecture/code reviews to the global `agx` MCP subagent (`.agents/skills/token-saver-agx/SKILL.md`); if auth fails, ask the user to run `agx login` in PowerShell.
 7. Respect ADR-011 (low-end PC & tight storage): offload full Rust/Jolt builds and milestone gate tests to GitHub Actions (`.github/workflows/ci-windows.yml` / `.\scripts\ci-gate.ps1`) instead of filling local disk with `target/`.
+
+## Token-Saver Stack (Match 9Router Settings)
+- **RTK (Tool Output Compression):** Always prefix noisy shell commands (`git`, `rg`, `ls`, `gh`, `cargo`) with `rtk` (or pass `-q` / `Select-Object -Last 30` if unavailable). Never dump whole files or scan `vendor/` / `tools/`.
+- **Caveman (Full Mode):** Chat/status replies use terse fragments, drop filler/articles, answer first (`file:line — change`, `CI #id: green`). Keep code, comments, docs, and commits in clean normal English; break terse mode only for destructive warnings or architectural questions.
+- **Lazy Senior Dev / Ponytail (Full Mode — Ladder Enforced):**
+  1. Reuse Rust `std` and already-installed workspace crates (`glam`, `serde`, `thiserror`) before adding any new dependency.
+  2. Strict YAGNI: write the smallest working, well-tested implementation for the current milestone story—no speculative abstractions, no unused traits/helpers, prefer deleting dead code over adding layers.
+  3. Keep edits minimal and localized so diffs stay small and reviewable.

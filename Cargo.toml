@@ -29,6 +29,7 @@ encoding_rs = "0.8"
 
 # Internal crates
 mmn-core = { path = "crates/mmn-core" }
+mmn-formats = { path = "crates/mmn-formats" }
 mmn-physics = { path = "crates/mmn-physics" }
 mmn-render = { path = "crates/mmn-render" }
 mmn-ui = { path = "crates/mmn-ui" }
