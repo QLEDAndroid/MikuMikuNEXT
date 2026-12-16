@@ -14,7 +14,10 @@ fn main() -> Result<()> {
     println!("MikuMikuNEXT M0 Bootstrap");
     println!("  Project : {} ({} FPS)", project.title, project.fps);
     println!("  Physics : {}", physics.backend_name());
-    println!("  Raycast : {:?} (shadow={}px)", raycast.tonemap, raycast.shadow_cascade_res);
+    println!(
+        "  Raycast : {:?} (shadow={}px)",
+        raycast.tonemap, raycast.shadow_cascade_res
+    );
     println!("  UI Mode : {:?}", preset);
     println!("Next step: Implement Milestone M1 in MILESTONES.md.");
     Ok(())

@@ -40,7 +40,8 @@ pub fn registered_tools() -> Vec<McpToolDescriptor> {
         },
         McpToolDescriptor {
             name: "raycast_preset_apply",
-            description: "Apply a built-in Raycast preset or import a legacy ray.conf / controller.",
+            description:
+                "Apply a built-in Raycast preset or import a legacy ray.conf / controller.",
         },
         McpToolDescriptor {
             name: "physics_bake",
@@ -48,7 +49,8 @@ pub fn registered_tools() -> Vec<McpToolDescriptor> {
         },
         McpToolDescriptor {
             name: "viewport_snapshot",
-            description: "Render a headless PNG snapshot of the current camera for visual verification.",
+            description:
+                "Render a headless PNG snapshot of the current camera for visual verification.",
         },
         McpToolDescriptor {
             name: "render_export",
