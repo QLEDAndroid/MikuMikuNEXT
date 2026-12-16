@@ -168,6 +168,10 @@ struct MmnJoltWorld {
             object_vs_broad_phase_filter,
             object_layer_pair_filter
         );
+        JPH::PhysicsSettings phys_settings;
+        phys_settings.mNumVelocitySteps = 16;
+        phys_settings.mNumPositionSteps = 8;
+        physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
     }
 };
@@ -304,15 +308,15 @@ bool mmn_jolt_world_add_joint_6dof(
     settings.mAxisX2 = axis_x;
     settings.mAxisY2 = axis_y;
     settings.mSwingType = JPH::ESwingType::Pyramid;
+    settings.mNumVelocityStepsOverride = 16;
+    settings.mNumPositionStepsOverride = 8;
 
     using EAxis = JPH::SixDOFConstraintSettings::EAxis;
     for (int i = 0; i < 3; ++i) {
         const auto axis = static_cast<EAxis>(EAxis::TranslationX + i);
         const float lo = desc->position_min[i];
         const float hi = desc->position_max[i];
-        if (lo > hi) {
-            settings.MakeFixedAxis(axis);
-        } else if (std::abs(lo) < 1e-6f && std::abs(hi) < 1e-6f) {
+        if (lo >= hi - 1e-6f) {
             settings.MakeFixedAxis(axis);
         } else {
             settings.SetLimitedAxis(axis, lo, hi);

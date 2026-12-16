@@ -60,12 +60,17 @@ fn truncate_shift_jis(text: &str, max_bytes: usize) -> String {
 
 /// Steps `0..config.frames` at `config.physics_hz` and bakes dynamic bone transforms
 /// into a [`VmdModel`].
+///
+/// When `input_motion` is provided, all non-physics bone keyframes and all morph,
+/// camera, light, self-shadow, and IK keyframes for frames `< config.frames` are
+/// preserved alongside the newly baked physics bone keyframes.
 pub fn bake_physics_to_vmd<F>(
     model_name: impl Into<String>,
     skeleton: &Skeleton,
     pmx_bodies: &[PmxRigidBody],
     pmx_joints: &[PmxJoint],
     config: BakeConfig,
+    input_motion: Option<&VmdModel>,
     mut pose_at_frame: F,
 ) -> Result<VmdModel, PhysicsError>
 where
@@ -82,6 +87,7 @@ where
     let substeps_per_frame = (phys_cfg.fixed_timestep_hz / 30).max(1);
     let mut state = SkeletonState::new(skeleton.len());
     let mut bone_frames = Vec::new();
+    let mut physics_bone_names = HashSet::new();
     let interp = default_vmd_interpolation();
 
     for frame in 0..config.frames {
@@ -113,6 +119,7 @@ where
             }
 
             let bone_def = &skeleton.bones()[bone_idx];
+            physics_bone_names.insert(bone_def.name.clone());
             let parent_world = bone_def
                 .parent
                 .map_or(Mat4::IDENTITY, |p| state.world_matrices[p]);
@@ -144,14 +151,59 @@ where
         }
     }
 
+    let (
+        morph_frames,
+        camera_frames,
+        light_frames,
+        self_shadow_frames,
+        ik_frames,
+    ) = if let Some(src) = input_motion {
+        for kf in &src.bone_frames {
+            if kf.frame < config.frames && !physics_bone_names.contains(&kf.name) {
+                bone_frames.push(kf.clone());
+            }
+        }
+        (
+            src.morph_frames
+                .iter()
+                .filter(|kf| kf.frame < config.frames)
+                .cloned()
+                .collect(),
+            src.camera_frames
+                .iter()
+                .filter(|kf| kf.frame < config.frames)
+                .cloned()
+                .collect(),
+            src.light_frames
+                .iter()
+                .filter(|kf| kf.frame < config.frames)
+                .cloned()
+                .collect(),
+            src.self_shadow_frames
+                .iter()
+                .filter(|kf| kf.frame < config.frames)
+                .cloned()
+                .collect(),
+            src.ik_frames
+                .iter()
+                .filter(|kf| kf.frame < config.frames)
+                .cloned()
+                .collect(),
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
+
+    bone_frames.sort_by(|a, b| a.frame.cmp(&b.frame).then_with(|| a.name.cmp(&b.name)));
+
     let raw_name: String = model_name.into();
     Ok(VmdModel {
         model_name: truncate_shift_jis(&raw_name, MODEL_NAME_BYTES),
         bone_frames,
-        morph_frames: Vec::new(),
-        camera_frames: Vec::new(),
-        light_frames: Vec::new(),
-        self_shadow_frames: Vec::new(),
-        ik_frames: Vec::new(),
+        morph_frames,
+        camera_frames,
+        light_frames,
+        self_shadow_frames,
+        ik_frames,
     })
 }

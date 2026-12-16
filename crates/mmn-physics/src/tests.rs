@@ -558,6 +558,7 @@ fn bake_physics_to_vmd_round_trip() {
             physics_hz: 120,
             gravity_y: -9.81,
         },
+        None,
         |frame| {
             vec![
                 BonePose {
@@ -647,6 +648,7 @@ fn bake_physics_truncates_long_shift_jis_model_name() {
             physics_hz: 120,
             gravity_y: -9.81,
         },
+        None,
         |_| vec![BonePose::default(); 2],
     )
     .unwrap();
@@ -659,4 +661,187 @@ fn bake_physics_truncates_long_shift_jis_model_name() {
     let bytes = mmn_formats::vmd::write(&baked).unwrap();
     let reparsed = mmn_formats::vmd::parse(&bytes, &mmn_formats::Limits::default()).unwrap();
     assert_eq!(reparsed.bone_frames.len(), 5);
+}
+
+#[test]
+fn four_link_chain_locked_joints_do_not_stretch() {
+    let mut bones = vec![BoneDef::new("waist", None, Vec3::new(0.0, 10.0, 0.0))];
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "waist_rb".into(),
+        name_universal: "waist_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xFFFF,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.6, 0.0, 0.0],
+        position: [0.0, 10.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.1,
+        angular_damping: 0.1,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0,
+    }];
+    let mut pmx_joints = Vec::new();
+    let link_len = 1.5f32;
+
+    for i in 0..4usize {
+        let y = 10.0 - (i as f32 + 0.5) * link_len;
+        let anchor_y = 10.0 - (i as f32) * link_len;
+        bones.push(BoneDef::new(
+            format!("skirt_{i}"),
+            Some(i),
+            Vec3::new(0.0, anchor_y, 0.0),
+        ));
+        pmx_bodies.push(PmxRigidBody {
+            name_local: format!("skirt_{i}_rb"),
+            name_universal: format!("skirt_{i}_rb"),
+            bone: Some((i + 1) as u32),
+            group: 1,
+            non_collision_mask: 0xFFFD,
+            shape: RIGID_BODY_SHAPE_BOX,
+            size: [0.3, link_len * 0.5, 0.3],
+            position: [0.0, y, 0.0],
+            rotation: [0.0; 3],
+            mass: 0.5,
+            linear_damping: 0.2,
+            angular_damping: 0.2,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: 1,
+        });
+        pmx_joints.push(PmxJoint {
+            name_local: format!("skirt_{i}_j"),
+            name_universal: format!("skirt_{i}_j"),
+            joint_type: 0,
+            rigid_body_a: i as u32,
+            rigid_body_b: (i + 1) as u32,
+            position: [0.0, anchor_y, 0.0],
+            rotation: [0.0; 3],
+            position_min: [0.0; 3],
+            position_max: [0.0; 3],
+            rotation_min: [-0.6, -0.3, -0.6],
+            rotation_max: [0.6, 0.3, 0.6],
+            position_spring: [0.0; 3],
+            rotation_spring: [8.0; 3],
+        });
+    }
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::offline_120hz()).unwrap();
+    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let state = skeleton.evaluate_fk(&vec![BonePose::default(); 5], true).unwrap();
+    rig.reset_to_pose(&mut world, &state);
+
+    for _ in 0..120 {
+        world.step_single();
+    }
+
+    let half_link_m = link_len * 0.5 * mmn_core::MMD_TO_METERS;
+    for i in 0..4usize {
+        let (pa, ra) = world
+            .get_body_transform(rig.body_handle(i).unwrap())
+            .unwrap();
+        let (pb, rb) = world
+            .get_body_transform(rig.body_handle(i + 1).unwrap())
+            .unwrap();
+        let anchor_a = if i == 0 {
+            pa
+        } else {
+            pa + ra * Vec3::new(0.0, -half_link_m, 0.0)
+        };
+        let anchor_b = pb + rb * Vec3::new(0.0, half_link_m, 0.0);
+        let sep_mmd = (anchor_a - anchor_b).length() / mmn_core::MMD_TO_METERS;
+        assert!(
+            sep_mmd < 0.05,
+            "joint {i} stretched by {sep_mmd} MMD units (> 0.05)"
+        );
+    }
+}
+
+#[test]
+fn bake_physics_to_vmd_preserves_input_motion() {
+    let skeleton = Skeleton::new(vec![
+        BoneDef::new("arm_l", None, Vec3::new(2.0, 14.0, 0.0)),
+        BoneDef::new("hair", Some(0), Vec3::new(2.0, 12.0, 0.0)),
+    ])
+    .unwrap();
+    let pmx_bodies = vec![PmxRigidBody {
+        name_local: "hair_rb".into(),
+        name_universal: "hair_rb".into(),
+        bone: Some(1),
+        group: 1,
+        non_collision_mask: 0xFFFF,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.5, 0.0, 0.0],
+        position: [2.0, 12.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.1,
+        angular_damping: 0.1,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 1,
+    }];
+
+    let input_motion = mmn_formats::vmd::VmdModel {
+        model_name: "Miku".into(),
+        bone_frames: vec![
+            mmn_formats::vmd::VmdBoneFrame {
+                name: "arm_l".into(),
+                frame: 0,
+                position: [0.0; 3],
+                rotation: [0.0, 0.0, 0.2, 0.98],
+                interpolation: [20; 64],
+            },
+            mmn_formats::vmd::VmdBoneFrame {
+                name: "arm_l".into(),
+                frame: 20, // >= frames (10), should be excluded
+                position: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                interpolation: [20; 64],
+            },
+        ],
+        morph_frames: vec![mmn_formats::vmd::VmdMorphFrame {
+            name: "wink".into(),
+            frame: 3,
+            weight: 0.75,
+        }],
+        camera_frames: Vec::new(),
+        light_frames: Vec::new(),
+        self_shadow_frames: Vec::new(),
+        ik_frames: Vec::new(),
+    };
+
+    let baked = crate::bake_physics_to_vmd(
+        "Miku",
+        &skeleton,
+        &pmx_bodies,
+        &[],
+        crate::BakeConfig {
+            frames: 10,
+            physics_hz: 120,
+            gravity_y: -9.81,
+        },
+        Some(&input_motion),
+        |_| vec![BonePose::default(); 2],
+    )
+    .unwrap();
+
+    assert_eq!(baked.morph_frames.len(), 1);
+    assert_eq!(baked.morph_frames[0].name, "wink");
+    let arm_frames: Vec<_> = baked
+        .bone_frames
+        .iter()
+        .filter(|kf| kf.name == "arm_l")
+        .collect();
+    assert_eq!(arm_frames.len(), 1);
+    assert_eq!(arm_frames[0].frame, 0);
+    let hair_frames: Vec<_> = baked
+        .bone_frames
+        .iter()
+        .filter(|kf| kf.name == "hair")
+        .collect();
+    assert_eq!(hair_frames.len(), 10);
 }

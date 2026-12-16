@@ -128,15 +128,19 @@ fn main() -> Result<()> {
                 .with_context(|| format!("failed to parse PMX: {}", model.display()))?;
 
             let skeleton = build_pmx_skeleton(&pmx_model)?;
-            let tracks = if let Some(motion_path) = motion {
+            let input_vmd = if let Some(motion_path) = motion {
                 let vmd_bytes = std::fs::read(&motion_path)
                     .with_context(|| format!("failed to read VMD: {}", motion_path.display()))?;
                 let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())
                     .with_context(|| format!("failed to parse VMD: {}", motion_path.display()))?;
-                build_vmd_tracks(&vmd_model)
+                Some(vmd_model)
             } else {
-                HashMap::new()
+                None
             };
+            let tracks = input_vmd
+                .as_ref()
+                .map(build_vmd_tracks)
+                .unwrap_or_default();
 
             let bone_names: Vec<String> = pmx_model
                 .bones
@@ -154,6 +158,7 @@ fn main() -> Result<()> {
                     physics_hz: hz,
                     gravity_y: -9.81,
                 },
+                input_vmd.as_ref(),
                 |frame| sample_vmd_poses(&bone_names, &tracks, frame),
             )?;
 
