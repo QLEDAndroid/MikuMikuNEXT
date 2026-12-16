@@ -111,6 +111,12 @@ impl<'a> SafeReader<'a> {
         self.pos >= self.buf.len()
     }
 
+    /// Caps a pre-allocation hint by the bytes left, since every element is at
+    /// least one byte. Prevents hostile counts from reserving huge buffers.
+    pub fn bounded_capacity(&self, count: usize) -> usize {
+        count.min(self.remaining())
+    }
+
     /// Fails fast when a length-prefixed block cannot fit in the remaining bytes.
     pub fn ensure_remaining(&self, len: usize, what: &'static str) -> FormatResult<()> {
         if len > self.remaining() {

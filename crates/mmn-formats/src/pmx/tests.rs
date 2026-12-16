@@ -370,3 +370,12 @@ fn rejects_2_1_only_features_in_pmx_2_0() {
         ));
     }
 }
+
+#[test]
+fn malformed_corpus_never_panics() {
+    for version in [2.0, 2.1] {
+        crate::malformed::hammer("pmx", &minimal_pmx(version), &|bytes| {
+            let _ = parse(bytes, &Limits::default());
+        });
+    }
+}

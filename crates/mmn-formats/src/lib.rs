@@ -5,6 +5,8 @@
 
 pub mod encoding;
 pub mod error;
+#[cfg(test)]
+mod malformed;
 pub mod pmd;
 pub mod pmm;
 pub mod pmx;

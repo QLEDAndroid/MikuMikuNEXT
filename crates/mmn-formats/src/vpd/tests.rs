@@ -139,3 +139,11 @@ fn writer_rejects_unencodable_text() {
     pose.bones[0].name = String::from('\u{1F600}');
     assert_eq!(write(&pose), Err(FormatError::UnencodableText("VPD text")));
 }
+
+#[test]
+fn malformed_corpus_never_panics() {
+    let seed = write(&sample_pose()).unwrap();
+    crate::malformed::hammer("vpd", &seed, &|bytes| {
+        let _ = parse(bytes, &Limits::default());
+    });
+}

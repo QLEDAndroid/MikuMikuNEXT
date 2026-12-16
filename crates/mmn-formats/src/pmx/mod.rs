@@ -135,7 +135,7 @@ fn parse_vertices(
     limits: &Limits,
 ) -> FormatResult<Vec<PmxVertex>> {
     let count = reader.read_count(limits.max_vertices, "PMX vertices")?;
-    let mut vertices = Vec::with_capacity(count);
+    let mut vertices = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let position = reader.read_vec3("PMX vertex position")?;
         let normal = reader.read_vec3("PMX vertex normal")?;
@@ -222,7 +222,7 @@ fn parse_faces(
     if !index_count.is_multiple_of(3) {
         return Err(FormatError::Malformed("PMX face indices"));
     }
-    let mut faces = Vec::with_capacity(index_count / 3);
+    let mut faces = Vec::with_capacity(reader.bounded_capacity(index_count / 3));
     for _ in 0..index_count / 3 {
         let mut triangle = [0u32; 3];
         for index in &mut triangle {
@@ -249,7 +249,7 @@ fn parse_textures(
     limits: &Limits,
 ) -> FormatResult<Vec<String>> {
     let count = reader.read_count(limits.max_textures, "PMX textures")?;
-    let mut textures = Vec::with_capacity(count);
+    let mut textures = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         textures.push(read_text(
             reader,
@@ -268,7 +268,7 @@ fn parse_materials(
 ) -> FormatResult<Vec<PmxMaterial>> {
     let count = reader.read_count(limits.max_materials, "PMX materials")?;
     let sizes = header.globals.index_sizes;
-    let mut materials = Vec::with_capacity(count);
+    let mut materials = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX material name (local)")?;
         let name_universal = read_text(
@@ -331,7 +331,7 @@ fn parse_bones(
 ) -> FormatResult<Vec<PmxBone>> {
     let count = reader.read_count(limits.max_bones, "PMX bones")?;
     let sizes = header.globals.index_sizes;
-    let mut bones = Vec::with_capacity(count);
+    let mut bones = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX bone name (local)")?;
         let name_universal =
@@ -411,7 +411,7 @@ fn parse_ik(
     let loop_count = reader.read_i32("PMX IK loop count")?;
     let limit_radians = reader.read_f32("PMX IK limit")?;
     let link_count = reader.read_count(limits.max_ik_links, "PMX IK links")?;
-    let mut links = Vec::with_capacity(link_count);
+    let mut links = Vec::with_capacity(reader.bounded_capacity(link_count));
     for _ in 0..link_count {
         let bone = required_ref(reader, header.globals.index_sizes.bone, "PMX IK link bone")?;
         let limits = match reader.read_u8("PMX IK link limit flag")? {
@@ -444,7 +444,7 @@ fn parse_morphs(
 ) -> FormatResult<Vec<PmxMorph>> {
     let count = reader.read_count(limits.max_morphs, "PMX morphs")?;
     let sizes = header.globals.index_sizes;
-    let mut morphs = Vec::with_capacity(count);
+    let mut morphs = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX morph name (local)")?;
         let name_universal = read_text(
@@ -458,7 +458,7 @@ fn parse_morphs(
         let offset_count = reader.read_count(limits.max_morph_offsets, "PMX morph offsets")?;
         let kind = match morph_type {
             0 => {
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(PmxGroupMorphOffset {
                         morph: required_ref(reader, sizes.morph, "PMX group morph index")?,
@@ -468,7 +468,7 @@ fn parse_morphs(
                 PmxMorphKind::Group(offsets)
             }
             1 => {
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(PmxVertexMorphOffset {
                         vertex: reader
@@ -479,7 +479,7 @@ fn parse_morphs(
                 PmxMorphKind::Vertex(offsets)
             }
             2 => {
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(PmxBoneMorphOffset {
                         bone: required_ref(reader, sizes.bone, "PMX bone morph index")?,
@@ -490,7 +490,7 @@ fn parse_morphs(
                 PmxMorphKind::Bone(offsets)
             }
             3..=7 => {
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(PmxUvMorphOffset {
                         vertex: reader.read_pmx_vertex_index(sizes.vertex, "PMX uv morph index")?,
@@ -506,7 +506,7 @@ fn parse_morphs(
                 }
             }
             8 => {
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(parse_material_morph_offset(reader, sizes.material)?);
                 }
@@ -516,7 +516,7 @@ fn parse_morphs(
                 if !header.version.is_2_1() {
                     return Err(FormatError::Unsupported("flip morph in PMX 2.0"));
                 }
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(PmxGroupMorphOffset {
                         morph: required_ref(reader, sizes.morph, "PMX flip morph index")?,
@@ -529,7 +529,7 @@ fn parse_morphs(
                 if !header.version.is_2_1() {
                     return Err(FormatError::Unsupported("impulse morph in PMX 2.0"));
                 }
-                let mut offsets = Vec::with_capacity(offset_count);
+                let mut offsets = Vec::with_capacity(reader.bounded_capacity(offset_count));
                 for _ in 0..offset_count {
                     offsets.push(PmxImpulseMorphOffset {
                         rigid_body: required_ref(
@@ -587,7 +587,7 @@ fn parse_display_frames(
 ) -> FormatResult<Vec<PmxDisplayFrame>> {
     let count = reader.read_count(limits.max_display_frames, "PMX display frames")?;
     let sizes = header.globals.index_sizes;
-    let mut frames = Vec::with_capacity(count);
+    let mut frames = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(
             reader,
@@ -603,7 +603,7 @@ fn parse_display_frames(
         )?;
         let special = reader.read_u8("PMX display frame special")? != 0;
         let item_count = reader.read_count(limits.max_display_items, "PMX display frame items")?;
-        let mut items = Vec::with_capacity(item_count);
+        let mut items = Vec::with_capacity(reader.bounded_capacity(item_count));
         for _ in 0..item_count {
             let item_type = reader.read_u8("PMX display frame item type")?;
             let item = match item_type {
@@ -643,7 +643,7 @@ fn parse_rigid_bodies(
 ) -> FormatResult<Vec<PmxRigidBody>> {
     let count = reader.read_count(limits.max_rigid_bodies, "PMX rigid bodies")?;
     let bone_size = header.globals.index_sizes.bone;
-    let mut bodies = Vec::with_capacity(count);
+    let mut bodies = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(
             reader,
@@ -698,7 +698,7 @@ fn parse_joints(
 ) -> FormatResult<Vec<PmxJoint>> {
     let count = reader.read_count(limits.max_joints, "PMX joints")?;
     let rb_size = header.globals.index_sizes.rigid_body;
-    let mut joints = Vec::with_capacity(count);
+    let mut joints = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(reader, &header.globals, limits, "PMX joint name (local)")?;
         let name_universal = read_text(
@@ -744,7 +744,7 @@ fn parse_soft_bodies(
 ) -> FormatResult<Vec<PmxSoftBody>> {
     let count = reader.read_count(limits.max_soft_bodies, "PMX soft bodies")?;
     let sizes = header.globals.index_sizes;
-    let mut bodies = Vec::with_capacity(count);
+    let mut bodies = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name_local = read_text(
             reader,
@@ -774,7 +774,7 @@ fn parse_soft_bodies(
         let material_stiffness = read_f32_array::<3>(reader, "PMX soft body stiffness")?;
 
         let anchor_count = reader.read_count(limits.max_anchors, "PMX soft body anchors")?;
-        let mut anchors = Vec::with_capacity(anchor_count);
+        let mut anchors = Vec::with_capacity(reader.bounded_capacity(anchor_count));
         for _ in 0..anchor_count {
             anchors.push(PmxSoftBodyAnchor {
                 rigid_body: required_ref(reader, sizes.rigid_body, "PMX soft body anchor body")?,
@@ -785,7 +785,7 @@ fn parse_soft_bodies(
         }
 
         let pin_count = reader.read_count(limits.max_pins, "PMX soft body pins")?;
-        let mut pins = Vec::with_capacity(pin_count);
+        let mut pins = Vec::with_capacity(reader.bounded_capacity(pin_count));
         for _ in 0..pin_count {
             pins.push(reader.read_pmx_vertex_index(sizes.vertex, "PMX soft body pin vertex")?);
         }

@@ -264,6 +264,9 @@ impl Skeleton {
     /// Recomputes world and skinning matrices for a bone and its descendants
     /// after an external local rotation/translation update (such as IK).
     pub fn update_world_from(&self, root_idx: usize, state: &mut SkeletonState) {
+        if root_idx >= self.bones.len() || state.world_matrices.len() != self.bones.len() {
+            return;
+        }
         let parent_world = self.bones[root_idx]
             .parent
             .map_or(Mat4::IDENTITY, |p| state.world_matrices[p]);

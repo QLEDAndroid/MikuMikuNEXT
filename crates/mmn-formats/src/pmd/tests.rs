@@ -339,3 +339,10 @@ fn writer_rejects_mismatched_english_block() {
         Err(FormatError::Malformed("PMD english bone names"))
     );
 }
+
+#[test]
+fn malformed_corpus_never_panics() {
+    crate::malformed::hammer("pmd", &minimal_pmd(), &|bytes| {
+        let _ = parse(bytes, &Limits::default());
+    });
+}

@@ -133,3 +133,11 @@ fn rejects_legacy_vmd_version() {
         Err(FormatError::Unsupported("VMD version"))
     );
 }
+
+#[test]
+fn malformed_corpus_never_panics() {
+    let seed = write(&sample_model()).unwrap();
+    crate::malformed::hammer("vmd", &seed, &|bytes| {
+        let _ = parse(bytes, &Limits::default());
+    });
+}

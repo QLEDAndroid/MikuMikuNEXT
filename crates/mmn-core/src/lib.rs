@@ -10,7 +10,7 @@ pub mod skeleton;
 pub mod timeline;
 
 pub use coords::{jolt_to_mmd_position, mmd_to_jolt_position, MMD_TO_METERS};
-pub use ik::{solve_all_ik, solve_ik_chain, IkChain, IkLink};
+pub use ik::{solve_all_ik, solve_fabrik_chain, solve_ik_chain, IkChain, IkLink};
 pub use morph::{
     evaluate_morphs, BoneMorphOffset, GroupMorphOffset, MaterialMorphOffset, MaterialMorphOp,
     MaterialMorphValues, MorphDef, MorphEvalTarget, MorphKind, UvMorphOffset, VertexMorphOffset,

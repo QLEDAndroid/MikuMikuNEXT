@@ -733,6 +733,13 @@ fn skip_balanced(scanner: &mut Scanner<'_>, depth: usize) -> FormatResult<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn malformed_corpus_never_panics() {
+        crate::malformed::hammer("x", sample_x().as_bytes(), &|bytes| {
+            let _ = parse(bytes, &Limits::default());
+        });
+    }
+
     fn limits() -> Limits {
         Limits::default()
     }

@@ -70,7 +70,7 @@ pub fn parse(bytes: &[u8], limits: &Limits) -> FormatResult<PmmProject> {
         edit_fov,
         ui_flags,
         selected_model_id,
-        models: Vec::with_capacity(model_count),
+        models: Vec::with_capacity(reader.bounded_capacity(model_count)),
         accessories: Vec::new(),
         camera: None,
         camera_state: None,
@@ -183,7 +183,7 @@ fn parse_model(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Pmm
     let _unknown = reader.read_u8("pmm model unknown")?;
 
     let bone_count = reader.read_count(limits.max_bones, "pmm bones")?;
-    let mut bone_names = Vec::with_capacity(bone_count);
+    let mut bone_names = Vec::with_capacity(reader.bounded_capacity(bone_count));
     for _ in 0..bone_count {
         bone_names.push(read_vstring(
             reader,
@@ -193,7 +193,7 @@ fn parse_model(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Pmm
     }
 
     let morph_count = reader.read_count(limits.max_morphs, "pmm morphs")?;
-    let mut morph_names = Vec::with_capacity(morph_count);
+    let mut morph_names = Vec::with_capacity(reader.bounded_capacity(morph_count));
     for _ in 0..morph_count {
         morph_names.push(read_vstring(
             reader,
@@ -229,7 +229,7 @@ fn parse_model(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Pmm
     let extra_bones = read_extra_keys(reader, limits, "pmm bone keyframes", |r| {
         read_bone_key(r, true)
     })?;
-    let mut bone_tracks = Vec::with_capacity(bone_count);
+    let mut bone_tracks = Vec::with_capacity(reader.bounded_capacity(bone_count));
     for (name, initial) in bone_names.into_iter().zip(initial_bones) {
         let keys = resolve_chain(
             initial.clone(),
@@ -248,7 +248,7 @@ fn parse_model(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Pmm
     let extra_morphs = read_extra_keys(reader, limits, "pmm morph keyframes", |r| {
         read_morph_key(r, true)
     })?;
-    let mut morph_tracks = Vec::with_capacity(morph_count);
+    let mut morph_tracks = Vec::with_capacity(reader.bounded_capacity(morph_count));
     for (name, initial) in morph_names.into_iter().zip(initial_morphs) {
         let keys = resolve_chain(
             initial.clone(),
@@ -379,7 +379,7 @@ fn read_light_state(reader: &mut SafeReader<'_>) -> FormatResult<PmmLightState> 
 }
 
 fn read_initial_bones(reader: &mut SafeReader<'_>, count: usize) -> FormatResult<Vec<PmmBoneKey>> {
-    let mut keys = Vec::with_capacity(count);
+    let mut keys = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         keys.push(read_bone_key(reader, false)?);
     }
@@ -390,7 +390,7 @@ fn read_initial_morphs(
     reader: &mut SafeReader<'_>,
     count: usize,
 ) -> FormatResult<Vec<PmmMorphKey>> {
-    let mut keys = Vec::with_capacity(count);
+    let mut keys = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         keys.push(read_morph_key(reader, false)?);
     }
@@ -533,7 +533,7 @@ fn read_extra_keys<T>(
     mut read_one: impl FnMut(&mut SafeReader<'_>) -> FormatResult<T>,
 ) -> FormatResult<Vec<T>> {
     let count = reader.read_count(limits.max_keyframes, what)?;
-    let mut keys = Vec::with_capacity(count);
+    let mut keys = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         keys.push(read_one(reader)?);
     }
@@ -1078,6 +1078,13 @@ mod tests {
         assert_eq!(project.models[1].name_jp, "Rin");
         assert!(project.models[0].bone_tracks.is_empty());
         assert_eq!(project.trailing_offset, bytes.len());
+    }
+
+    #[test]
+    fn malformed_corpus_never_panics() {
+        crate::malformed::hammer("pmm", &v2_fixture(), &|bytes| {
+            let _ = parse(bytes, &Limits::default());
+        });
     }
 
     #[test]
