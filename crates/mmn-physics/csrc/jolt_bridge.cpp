@@ -169,8 +169,9 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 16;
-        phys_settings.mNumPositionSteps = 8;
+        phys_settings.mNumVelocitySteps = 24;
+        phys_settings.mNumPositionSteps = 16;
+        phys_settings.mBaumgarte = 0.5f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
     }
@@ -308,8 +309,8 @@ bool mmn_jolt_world_add_joint_6dof(
     settings.mAxisX2 = axis_x;
     settings.mAxisY2 = axis_y;
     settings.mSwingType = JPH::ESwingType::Pyramid;
-    settings.mNumVelocityStepsOverride = 16;
-    settings.mNumPositionStepsOverride = 8;
+    settings.mNumVelocityStepsOverride = 24;
+    settings.mNumPositionStepsOverride = 16;
 
     using EAxis = JPH::SixDOFConstraintSettings::EAxis;
     for (int i = 0; i < 3; ++i) {
