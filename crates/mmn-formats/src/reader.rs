@@ -275,8 +275,10 @@ mod tests {
             Err(FormatError::UnexpectedEof("tail"))
         );
 
-        let mut too_small = Limits::default();
-        too_small.max_file_bytes = 1;
+        let too_small = Limits {
+            max_file_bytes: 1,
+            ..Limits::default()
+        };
         assert!(matches!(
             SafeReader::new(&[1, 2], &too_small),
             Err(FormatError::CountLimitExceeded { .. })

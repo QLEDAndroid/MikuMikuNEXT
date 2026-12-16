@@ -23,13 +23,11 @@ pub fn decode_shift_jis_fixed(bytes: &[u8]) -> String {
 
 /// Decodes UTF-16LE bytes produced by a PMX length-prefixed string field.
 pub fn decode_utf16le(bytes: &[u8], context: &'static str) -> FormatResult<String> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(FormatError::InvalidUtf16(context));
     }
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
     String::from_utf16(&units).map_err(|_| FormatError::InvalidUtf16(context))
 }
 
@@ -42,12 +40,13 @@ pub fn decode_utf8(bytes: &[u8], context: &'static str) -> FormatResult<String> 
 
 /// Decodes a fixed-size UTF-16LE field, truncating at the first NUL code unit.
 pub fn decode_utf16le_fixed(bytes: &[u8], context: &'static str) -> FormatResult<String> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(FormatError::InvalidUtf16(context));
     }
-    let end = bytes
-        .chunks_exact(2)
-        .position(|pair| pair == [0, 0])
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let end = pairs
+        .iter()
+        .position(|pair| *pair == [0, 0])
         .map(|index| index * 2)
         .unwrap_or(bytes.len());
     decode_utf16le(&bytes[..end], context)
