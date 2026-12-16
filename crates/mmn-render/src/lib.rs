@@ -370,7 +370,8 @@ mod tests {
             .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
             .expect("frame 0 render");
 
-        scene.bone_matrices[0] = Mat4::from_translation(Vec3::new(12.0, 0.0, 0.0)).to_cols_array_2d();
+        scene.bone_matrices[0] =
+            Mat4::from_translation(Vec3::new(12.0, 0.0, 0.0)).to_cols_array_2d();
         gpu_scene.update_pose(&ctx.queue, &scene);
 
         let img1 = renderer

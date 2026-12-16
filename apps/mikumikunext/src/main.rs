@@ -132,7 +132,9 @@ impl App {
         }
 
         let poses = match (&self.pmx_model, &self.motion) {
-            (Some(pmx), Some(m)) => sample_bone_poses(&pmx.bones, &m.bone_tracks, self.current_frame),
+            (Some(pmx), Some(m)) => {
+                sample_bone_poses(&pmx.bones, &m.bone_tracks, self.current_frame)
+            }
             _ => vec![BonePose::default(); skeleton.len()],
         };
 
