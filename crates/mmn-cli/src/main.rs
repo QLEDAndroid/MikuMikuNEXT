@@ -1,6 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::time::Instant;
+
+mod qa_overlay;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -74,6 +78,10 @@ enum Commands {
         snapshot_frames: String,
         #[arg(long, default_value_t = 2.0)]
         max_stretch: f32,
+        #[arg(long, num_args = 0..=1, default_value_t = true, default_missing_value = "true")]
+        overlay: bool,
+        #[arg(long)]
+        video: Option<PathBuf>,
     },
 }
 
@@ -206,6 +214,8 @@ fn main() -> Result<()> {
             out_dir,
             snapshot_frames,
             max_stretch,
+            overlay,
+            video,
         } => {
             run_qa(
                 &model,
@@ -215,6 +225,8 @@ fn main() -> Result<()> {
                 &out_dir,
                 &snapshot_frames,
                 max_stretch,
+                overlay,
+                video.as_deref(),
             )?;
         }
     }
@@ -417,6 +429,7 @@ fn build_pmd_skeleton(model: &pmd::PmdModel) -> Result<Skeleton> {
     Skeleton::new(bone_defs).context("failed to build PMD skeleton")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_qa(
     model_path: &std::path::Path,
     motion_path: Option<&std::path::Path>,
@@ -425,6 +438,8 @@ fn run_qa(
     out_dir: &std::path::Path,
     snapshot_frames_arg: &str,
     max_stretch: f32,
+    overlay: bool,
+    video_path: Option<&std::path::Path>,
 ) -> Result<()> {
     let model_bytes = std::fs::read(model_path)
         .with_context(|| format!("failed to read model: {}", model_path.display()))?;
@@ -513,6 +528,56 @@ fn run_qa(
     let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     let gpu_scene = renderer.upload_scene(&ctx, &render_scene);
     let camera = OrbitCamera::default();
+    let adapter_name = ctx.adapter_summary();
+    let model_label = model_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("model")
+        .to_string();
+
+    let mut ffmpeg_child: Option<Child> = if let Some(vpath) = video_path {
+        if let Some(parent) = vpath.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        match Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                "512x512",
+                "-r",
+                "30",
+                "-i",
+                "-",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-crf",
+                "20",
+            ])
+            .arg(vpath)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => Some(child),
+            Err(e) => {
+                eprintln!(
+                    "Warning: failed to launch ffmpeg ({e}); falling back to PNG snapshots only."
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let mut vmd_ms_sum = 0.0f64;
     let mut fk_ik_ms_sum = 0.0f64;
@@ -528,13 +593,15 @@ fn run_qa(
 
         let t0 = Instant::now();
         let poses = sample_vmd_poses(&bone_names, &tracks, frame);
-        vmd_ms_sum += t0.elapsed().as_secs_f64() * 1000.0;
+        let vmd_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        vmd_ms_sum += vmd_ms;
 
         let t1 = Instant::now();
         let include_after = phys_rig.is_none();
         let _ = skeleton.evaluate_fk_into(&poses, &mut state, include_after);
         solve_all_ik(&skeleton, &ik_chains, &mut state);
-        fk_ik_ms_sum += t1.elapsed().as_secs_f64() * 1000.0;
+        let fk_ik_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        fk_ik_ms_sum += fk_ik_ms;
 
         let t2 = Instant::now();
         if let Some(rig) = &phys_rig {
@@ -543,22 +610,111 @@ fn run_qa(
             rig.sync_after_physics(&phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
         }
-        phys_ms_sum += t2.elapsed().as_secs_f64() * 1000.0;
+        let phys_ms = t2.elapsed().as_secs_f64() * 1000.0;
+        phys_ms_sum += phys_ms;
 
         check_frame_integrity(frame, &state, &bone_names, rest_height, &mut accum);
 
         let t3 = Instant::now();
-        if snapshot_set.contains(&frame) {
+        let need_snapshot = snapshot_set.contains(&frame);
+        let need_video = ffmpeg_child.is_some();
+        if need_snapshot || need_video {
             render_scene.update_skeleton(&state);
             gpu_scene.update_pose(&ctx.queue, &render_scene);
-            let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, 512, 512)?;
-            let snap_name = format!("frame_{frame:03}.png");
-            img.save(out_dir.join(&snap_name))?;
-            snapshots.push(snap_name);
+            let mut img = renderer.render_to_image(&ctx, &gpu_scene, &camera, 512, 512)?;
+            if overlay {
+                let done_frames = (frame + 1) as f64;
+                let pre_render_ms = t3.elapsed().as_secs_f64() * 1000.0;
+                let inst_total = vmd_ms + fk_ik_ms + phys_ms + pre_render_ms;
+                let sum_so_far: f64 = total_ms_samples.iter().sum::<f64>() + inst_total;
+                let avg_ms = sum_so_far / done_frames;
+                let mut sorted = total_ms_samples.clone();
+                sorted.push(inst_total);
+                sorted.sort_by(|a, b| a.total_cmp(b));
+                let p95_idx = ((sorted.len() as f64) * 0.95)
+                    .floor()
+                    .min((sorted.len().saturating_sub(1)) as f64)
+                    as usize;
+                let p95_ms = sorted.get(p95_idx).copied().unwrap_or(avg_ms);
+                let recent_start = sorted.len().saturating_sub(60);
+                let _ = recent_start;
+                let mut recent_slice: Vec<f64> = total_ms_samples
+                    .iter()
+                    .rev()
+                    .take(59)
+                    .copied()
+                    .collect();
+                recent_slice.reverse();
+                recent_slice.push(inst_total);
+
+                let telemetry = qa_overlay::QaOverlayTelemetry {
+                    model_name: &model_label,
+                    adapter: &adapter_name,
+                    msaa_samples: 4,
+                    frame,
+                    total_frames: frames,
+                    instant_fps: if inst_total > 0.0 {
+                        1000.0 / inst_total
+                    } else {
+                        0.0
+                    },
+                    avg_fps: if avg_ms > 0.0 { 1000.0 / avg_ms } else { 0.0 },
+                    total_ms_avg: avg_ms,
+                    total_ms_p95: p95_ms,
+                    vmd_ms,
+                    fk_ik_ms,
+                    phys_ms,
+                    render_ms: pre_render_ms,
+                    rigid_body_count: rb_count,
+                    joint_count,
+                    max_drift: accum.max_bone_drift_ratio,
+                    locked_stretch: max_locked_stretch,
+                    nan_count: accum.nan_or_inf_bones,
+                    exploded_frames: accum.exploded_frames,
+                    recent_frame_ms: &recent_slice,
+                };
+                let (w, h) = (img.width(), img.height());
+                qa_overlay::draw_qa_overlay(img.as_mut(), w, h, &telemetry);
+            }
+            if let Some(child) = ffmpeg_child.as_mut() {
+                if let Some(stdin) = child.stdin.as_mut() {
+                    if let Err(e) = stdin.write_all(img.as_raw()) {
+                        eprintln!("Warning: ffmpeg stdin write failed ({e}); stopping video capture.");
+                        ffmpeg_child = None;
+                    }
+                }
+            }
+            if need_snapshot {
+                let snap_name = format!("frame_{frame:03}.png");
+                img.save(out_dir.join(&snap_name))?;
+                snapshots.push(snap_name);
+            }
         }
         render_ms_sum += t3.elapsed().as_secs_f64() * 1000.0;
 
         total_ms_samples.push(t_total.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    if let Some(mut child) = ffmpeg_child.take() {
+        drop(child.stdin.take());
+        match child.wait_with_output() {
+            Ok(out) if out.status.success() => {
+                if let Some(vpath) = video_path {
+                    println!("Saved QA video: {}", vpath.display());
+                }
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                eprintln!(
+                    "Warning: ffmpeg exited with {}: {}",
+                    out.status,
+                    stderr.trim()
+                );
+            }
+            Err(e) => {
+                eprintln!("Warning: failed waiting for ffmpeg: {e}");
+            }
+        }
     }
 
     let n = frames.max(1) as f64;
