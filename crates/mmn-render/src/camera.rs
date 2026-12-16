@@ -17,9 +17,9 @@ impl Default for OrbitCamera {
     fn default() -> Self {
         Self {
             target: Vec3::new(0.0, 10.0, 0.0),
-            distance: 32.0,
+            distance: 45.0,
             yaw: 0.0,
-            pitch: 0.08,
+            pitch: 0.0,
             fov_y_radians: 30.0_f32.to_radians(),
             aspect: 1.0,
             near: 0.1,

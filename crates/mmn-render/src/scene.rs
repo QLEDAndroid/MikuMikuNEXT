@@ -149,11 +149,11 @@ impl RenderScene {
                 PmxToon::Internal(idx) => (None, Some(idx)),
             };
             materials.push(RenderMaterial {
-                diffuse: mat.diffuse,
-                specular: mat.specular,
+                diffuse: srgb4_to_linear(mat.diffuse),
+                specular: srgb3_to_linear(mat.specular),
                 specularity: mat.specularity,
-                ambient: mat.ambient,
-                edge_color: mat.edge_color,
+                ambient: srgb3_to_linear(mat.ambient),
+                edge_color: srgb4_to_linear(mat.edge_color),
                 edge_scale: mat.edge_scale,
                 double_sided: (mat.flags & 0x01) != 0,
                 draw_edge: (mat.flags & 0x10) != 0 && mat.edge_scale > 0.0,
@@ -258,10 +258,10 @@ impl RenderScene {
             };
 
             materials.push(RenderMaterial {
-                diffuse: mat.diffuse,
-                specular: mat.specular,
+                diffuse: srgb4_to_linear(mat.diffuse),
+                specular: srgb3_to_linear(mat.specular),
                 specularity: mat.shininess,
-                ambient: mat.ambient,
+                ambient: srgb3_to_linear(mat.ambient),
                 edge_color: [0.0, 0.0, 0.0, 1.0],
                 edge_scale: if mat.edge != 0 { 1.0 } else { 0.0 },
                 double_sided: mat.diffuse[3] < 0.999,
@@ -423,4 +423,34 @@ fn skin_to_joints_weights(skin: &PmxSkin) -> ([u32; 4], [f32; 4]) {
             ([bones[0], bones[1], 0, 0], [weight, 1.0 - weight, 0.0, 0.0])
         }
     }
+}
+
+#[inline]
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.0 {
+        0.0
+    } else if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[inline]
+fn srgb3_to_linear(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        srgb_to_linear(rgb[0]),
+        srgb_to_linear(rgb[1]),
+        srgb_to_linear(rgb[2]),
+    ]
+}
+
+#[inline]
+fn srgb4_to_linear(rgba: [f32; 4]) -> [f32; 4] {
+    [
+        srgb_to_linear(rgba[0]),
+        srgb_to_linear(rgba[1]),
+        srgb_to_linear(rgba[2]),
+        rgba[3],
+    ]
 }

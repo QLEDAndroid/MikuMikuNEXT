@@ -354,4 +354,39 @@ mod tests {
             "unexpected wgpu validation error for 500-bone rig: {validation_err:?}"
         );
     }
+
+    #[test]
+    fn headless_bone_update_reskins_vertices_without_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        let mut scene = RenderScene::placeholder_scene();
+        scene.bone_matrices = vec![Mat4::IDENTITY.to_cols_array_2d()];
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+
+        let img0 = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
+            .expect("frame 0 render");
+
+        scene.bone_matrices[0] = Mat4::from_translation(Vec3::new(12.0, 0.0, 0.0)).to_cols_array_2d();
+        gpu_scene.update_pose(&ctx.queue, &scene);
+
+        let img1 = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
+            .expect("frame 1 render");
+
+        assert_ne!(
+            img0.as_raw(),
+            img1.as_raw(),
+            "bone matrix update should re-skin vertices and change rendered pixels"
+        );
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error during pose update: {validation_err:?}"
+        );
+    }
 }

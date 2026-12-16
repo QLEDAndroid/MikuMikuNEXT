@@ -431,11 +431,11 @@ impl MmdRenderer {
         camera: &OrbitCamera,
     ) {
         let eye = camera.eye_position();
-        let light_dir = Vec3::new(-0.4, -0.7, 0.6).normalize();
+        let light_dir = Vec3::new(-0.5, -1.0, 0.5).normalize();
         let cam_uniform = CameraUniform {
             view_proj: camera.view_proj().to_cols_array_2d(),
             view: camera.view_matrix().to_cols_array_2d(),
-            eye_edge: [eye.x, eye.y, eye.z, 0.02],
+            eye_edge: [eye.x, eye.y, eye.z, 0.0012],
             light_dir_pad: [light_dir.x, light_dir.y, light_dir.z, 0.0],
         };
         queue.write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&cam_uniform));

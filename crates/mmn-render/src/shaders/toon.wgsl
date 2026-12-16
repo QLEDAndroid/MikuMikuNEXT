@@ -61,9 +61,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let toon_v = clamp(0.5 - 0.5 * ndotl, 0.0, 1.0);
     let toon_color = textureSample(toon_tex, tex_sampler, vec2<f32>(0.5, toon_v)).rgb;
 
-    var base_rgb = material.diffuse.rgb * tex_color.rgb;
-    let ambient = material.ambient_env.rgb;
-    var lit_rgb = mix(base_rgb * ambient, base_rgb, toon_color);
+    let light_color = vec3<f32>(0.604, 0.604, 0.604);
+    let base_lit = clamp(
+        material.diffuse.rgb * light_color + material.ambient_env.rgb,
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    var lit_rgb = base_lit * tex_color.rgb * toon_color;
 
     let env_mode = i32(material.ambient_env.w + 0.5);
     if env_mode == 1 || env_mode == 2 {
@@ -87,7 +91,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 @vertex
 fn vs_edge(v: VertexIn) -> @builtin(position) vec4<f32> {
-    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w;
+    if material.flags_edge_scale.y < 0.5 || material.flags_edge_scale.x <= 0.0 || v.pos_edge.w <= 0.0 {
+        return vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    }
+    let clip_base = camera.view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
+    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * max(clip_base.w, 0.01);
     let extruded = v.pos_edge.xyz + normalize(v.normal_pad.xyz) * scale;
     return camera.view_proj * vec4<f32>(extruded, 1.0);
 }
