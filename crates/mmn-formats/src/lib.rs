@@ -11,6 +11,7 @@ pub mod reader;
 pub mod vmd;
 pub mod vpd;
 pub mod writer;
+pub mod x;
 
 pub use error::{FormatError, FormatResult};
 pub use reader::{Limits, SafeReader, TextEncoding};
