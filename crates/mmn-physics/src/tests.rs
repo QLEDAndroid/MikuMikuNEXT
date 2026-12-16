@@ -610,3 +610,53 @@ fn ffi_invalid_handles_and_non_finite_inputs_are_safe() {
     let (pos, rot) = world.get_body_transform(clamped).unwrap();
     assert!(pos.is_finite() && rot.is_finite());
 }
+
+#[test]
+fn bake_physics_truncates_long_shift_jis_model_name() {
+    let skeleton = Skeleton::new(vec![
+        BoneDef::new("head", None, Vec3::new(0.0, 15.0, 0.0)),
+        BoneDef::new("hair", Some(0), Vec3::new(0.0, 12.0, 0.0)),
+    ])
+    .unwrap();
+    let pmx_bodies = vec![PmxRigidBody {
+        name_local: "hair_rb".into(),
+        name_universal: "hair_rb".into(),
+        bone: Some(1),
+        group: 1,
+        non_collision_mask: 0xFFFF,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.5, 0.0, 0.0],
+        position: [0.0, 12.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.1,
+        angular_damping: 0.1,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 1,
+    }];
+
+    // "YYB式初音ミク_10th_v1.02" is > 20 Shift-JIS bytes.
+    let baked = crate::bake_physics_to_vmd(
+        "YYB式初音ミク_10th_v1.02",
+        &skeleton,
+        &pmx_bodies,
+        &[],
+        crate::BakeConfig {
+            frames: 5,
+            physics_hz: 120,
+            gravity_y: -9.81,
+        },
+        |_| vec![BonePose::default(); 2],
+    )
+    .unwrap();
+
+    let (encoded, _, had_errors) = encoding_rs::SHIFT_JIS.encode(&baked.model_name);
+    assert!(!had_errors);
+    assert!(encoded.len() <= mmn_formats::vmd::MODEL_NAME_BYTES);
+
+    // Must serialize and parse back cleanly without TextTooLong.
+    let bytes = mmn_formats::vmd::write(&baked).unwrap();
+    let reparsed = mmn_formats::vmd::parse(&bytes, &mmn_formats::Limits::default()).unwrap();
+    assert_eq!(reparsed.bone_frames.len(), 5);
+}

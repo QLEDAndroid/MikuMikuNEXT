@@ -253,7 +253,7 @@ fn write_bone_frames(writer: &mut SafeWriter, model: &PmdModel) -> FormatResult<
     writer.write_u32(u32_len(model.bone_frames.len(), "PMD bone frames")?);
     for frame in &model.bone_frames {
         check_optional_bone(frame.bone, model.bones.len(), "PMD bone frame bone")?;
-        if usize::from(frame.frame) >= model.bone_frame_names.len() {
+        if usize::from(frame.frame) > model.bone_frame_names.len() {
             return Err(FormatError::InvalidValue {
                 context: "PMD bone frame index",
                 value: i64::from(frame.frame),
@@ -310,7 +310,7 @@ fn write_rigid_bodies(writer: &mut SafeWriter, model: &PmdModel) -> FormatResult
     for body in &model.rigid_bodies {
         check_optional_bone(body.bone, model.bones.len(), "PMD rigid body bone")?;
         writer.write_fixed_sjis(&body.name, NAME_BYTES, "PMD rigid body name")?;
-        writer.write_i16(optional_bone(body.bone));
+        writer.write_u16(body.bone.unwrap_or(u16::MAX));
         writer.write_u8(body.group);
         writer.write_u16(body.non_collision_mask);
         writer.write_u8(body.shape);

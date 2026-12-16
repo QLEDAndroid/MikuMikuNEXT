@@ -327,7 +327,8 @@ fn parse_bone_frames(
             "PMD bone frame bone",
         )?;
         let frame = reader.read_u8("PMD bone frame index")?;
-        if usize::from(frame) >= frame_name_count {
+        // PMD bone_disp_frame_index is 1-based (1..=frame_name_count, or 0 for root/unassigned).
+        if usize::from(frame) > frame_name_count {
             return Err(FormatError::InvalidValue {
                 context: "PMD bone frame index",
                 value: i64::from(frame),
@@ -390,11 +391,17 @@ fn parse_rigid_bodies(
     let mut bodies = Vec::with_capacity(reader.bounded_capacity(count));
     for _ in 0..count {
         let name = reader.read_fixed_sjis(NAME_BYTES, "PMD rigid body name")?;
-        let bone = read_bone_ref(
-            reader.read_i16("PMD rigid body bone")?,
-            bone_count,
-            "PMD rigid body bone",
-        )?;
+        let raw_bone = reader.read_u16("PMD rigid body bone")?;
+        let bone = if raw_bone == u16::MAX {
+            None
+        } else if usize::from(raw_bone) >= bone_count {
+            return Err(FormatError::InvalidValue {
+                context: "PMD rigid body bone",
+                value: i64::from(raw_bone),
+            });
+        } else {
+            Some(raw_bone)
+        };
         let group = reader.read_u8("PMD rigid body group")?;
         let non_collision_mask = reader.read_u16("PMD rigid body mask")?;
         let shape = reader.read_u8("PMD rigid body shape")?;

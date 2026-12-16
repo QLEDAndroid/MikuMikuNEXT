@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use glam::{Mat4, Vec3};
 use mmn_core::{BonePose, Skeleton, SkeletonState};
 use mmn_formats::pmx::{PmxJoint, PmxRigidBody};
-use mmn_formats::vmd::{VmdBoneFrame, VmdModel};
+use mmn_formats::vmd::{VmdBoneFrame, VmdModel, MODEL_NAME_BYTES};
 
 use crate::types::{BodyMode, PhysicsConfig, PhysicsError};
 use crate::{JoltPhysicsWorld, PmxPhysicsRig};
@@ -41,6 +41,21 @@ fn default_vmd_interpolation() -> [u8; 64] {
         };
     }
     grid
+}
+
+/// Truncates `text` on a valid UTF-8 character boundary so its Shift-JIS encoding
+/// is at most `max_bytes` bytes.
+fn truncate_shift_jis(text: &str, max_bytes: usize) -> String {
+    let mut end = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let next = idx + ch.len_utf8();
+        let (encoded, _, had_errors) = encoding_rs::SHIFT_JIS.encode(&text[..next]);
+        if had_errors || encoded.len() > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    text[..end].to_owned()
 }
 
 /// Steps `0..config.frames` at `config.physics_hz` and bakes dynamic bone transforms
@@ -129,8 +144,9 @@ where
         }
     }
 
+    let raw_name: String = model_name.into();
     Ok(VmdModel {
-        model_name: model_name.into(),
+        model_name: truncate_shift_jis(&raw_name, MODEL_NAME_BYTES),
         bone_frames,
         morph_frames: Vec::new(),
         camera_frames: Vec::new(),

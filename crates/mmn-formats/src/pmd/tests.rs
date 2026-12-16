@@ -361,3 +361,60 @@ fn parses_standard_pmd_v1_header_and_rejects_unsupported_version() {
         Err(FormatError::Unsupported("PMD version"))
     );
 }
+
+#[test]
+fn parses_one_based_bone_frame_index_and_ffff_rigid_body_bone() {
+    let mut out = Vec::new();
+    push_header(&mut out);
+    push_u32(&mut out, 0); // vertices
+    push_u32(&mut out, 0); // faces
+    push_u32(&mut out, 0); // materials
+    push_u16(&mut out, 1); // bones
+    push_fixed(&mut out, b"center", NAME_BYTES);
+    push_i16(&mut out, -1);
+    push_i16(&mut out, -1);
+    push_u8(&mut out, 0);
+    push_i16(&mut out, -1);
+    push_vec3(&mut out, [0.0, 0.0, 0.0]);
+    push_u16(&mut out, 0); // iks
+    push_u16(&mut out, 0); // morphs
+    push_u8(&mut out, 0); // morph frames
+
+    // 1 bone frame name -> valid 1-based bone_disp_frame_index == 1.
+    push_u8(&mut out, 1);
+    push_fixed(&mut out, b"Body", FRAME_NAME_BYTES);
+    push_u32(&mut out, 1); // bone_disp_count
+    push_u16(&mut out, 0); // bone index
+    push_u8(&mut out, 1); // bone_disp_frame_index == bone_disp_name_count
+
+    push_u8(&mut out, 0); // english
+    for _ in 0..TOON_SLOT_COUNT {
+        push_fixed(&mut out, b"", TOON_TEXTURE_BYTES);
+    }
+
+    // 1 rigid body with bone_index = 0xFFFF (unassigned / world).
+    push_u32(&mut out, 1);
+    push_fixed(&mut out, b"world_rb", NAME_BYTES);
+    push_u16(&mut out, u16::MAX); // 0xFFFF -> None
+    push_u8(&mut out, 0);
+    push_u16(&mut out, 0xFFFF);
+    push_u8(&mut out, 0);
+    push_vec3(&mut out, [1.0, 1.0, 1.0]);
+    push_vec3(&mut out, [0.0, 0.0, 0.0]);
+    push_vec3(&mut out, [0.0, 0.0, 0.0]);
+    push_f32(&mut out, 1.0);
+    push_f32(&mut out, 0.1);
+    push_f32(&mut out, 0.1);
+    push_f32(&mut out, 0.0);
+    push_f32(&mut out, 0.5);
+    push_u8(&mut out, 0);
+    push_u32(&mut out, 0); // constraints
+
+    let model = parse(&out, &Limits::default()).unwrap();
+    assert_eq!(model.bone_frames[0].frame, 1);
+    assert_eq!(model.rigid_bodies[0].bone, None);
+
+    let bytes = write(&model).unwrap();
+    let reparsed = parse(&bytes, &Limits::default()).unwrap();
+    assert_eq!(reparsed, model);
+}
