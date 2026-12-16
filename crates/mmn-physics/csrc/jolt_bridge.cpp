@@ -1,0 +1,424 @@
+#include "jolt_bridge.h"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/RegisterTypes.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+
+namespace {
+
+namespace Layers {
+static constexpr JPH::ObjectLayer NON_MOVING = 0;
+static constexpr JPH::ObjectLayer MOVING = 1;
+static constexpr JPH::ObjectLayer NUM_LAYERS = 2;
+} // namespace Layers
+
+namespace BroadPhaseLayers {
+static constexpr JPH::BroadPhaseLayer NON_MOVING(0);
+static constexpr JPH::BroadPhaseLayer MOVING(1);
+static constexpr JPH::uint NUM_LAYERS = 2;
+} // namespace BroadPhaseLayers
+
+class ObjectLayerPairFilterImpl final : public JPH::ObjectLayerPairFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const override {
+        switch (inObject1) {
+        case Layers::NON_MOVING:
+            return inObject2 == Layers::MOVING;
+        case Layers::MOVING:
+            return true;
+        default:
+            return false;
+        }
+    }
+};
+
+class BroadPhaseLayerInterfaceImpl final : public JPH::BroadPhaseLayerInterface {
+public:
+    BroadPhaseLayerInterfaceImpl() {
+        mObjectToBroadPhase[Layers::NON_MOVING] = BroadPhaseLayers::NON_MOVING;
+        mObjectToBroadPhase[Layers::MOVING] = BroadPhaseLayers::MOVING;
+    }
+
+    JPH::uint GetNumBroadPhaseLayers() const override {
+        return BroadPhaseLayers::NUM_LAYERS;
+    }
+
+    JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override {
+        return mObjectToBroadPhase[inLayer];
+    }
+
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override {
+        switch (static_cast<JPH::BroadPhaseLayer::Type>(inLayer)) {
+        case 0:
+            return "NON_MOVING";
+        case 1:
+            return "MOVING";
+        default:
+            return "UNKNOWN";
+        }
+    }
+#endif
+
+private:
+    JPH::BroadPhaseLayer mObjectToBroadPhase[Layers::NUM_LAYERS];
+};
+
+class ObjectVsBroadPhaseLayerFilterImpl final : public JPH::ObjectVsBroadPhaseLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const override {
+        switch (inLayer1) {
+        case Layers::NON_MOVING:
+            return inLayer2 == BroadPhaseLayers::MOVING;
+        case Layers::MOVING:
+            return true;
+        default:
+            return false;
+        }
+    }
+};
+
+class MmdGroupFilter final : public JPH::GroupFilter {
+public:
+    bool CanCollide(
+        const JPH::CollisionGroup &inGroup1,
+        const JPH::CollisionGroup &inGroup2
+    ) const override {
+        const uint32_t s1 = inGroup1.GetSubGroupID();
+        const uint32_t s2 = inGroup2.GetSubGroupID();
+        const uint16_t g1 = static_cast<uint16_t>(s1 & 0xFu);
+        const uint16_t mask1 = static_cast<uint16_t>((s1 >> 4) & 0xFFFFu);
+        const uint16_t g2 = static_cast<uint16_t>(s2 & 0xFu);
+        const uint16_t mask2 = static_cast<uint16_t>((s2 >> 4) & 0xFFFFu);
+        return ((mask1 & (1u << g2)) != 0u) && ((mask2 & (1u << g1)) != 0u);
+    }
+};
+
+std::once_flag g_jolt_init_once;
+
+void ensure_jolt_initialized() {
+    std::call_once(g_jolt_init_once, []() {
+        JPH::RegisterDefaultAllocator();
+        JPH::Factory::sInstance = new JPH::Factory();
+        JPH::RegisterTypes();
+    });
+}
+
+JPH::Quat to_jolt_quat(const float xyzw[4]) {
+    JPH::Quat q(xyzw[0], xyzw[1], xyzw[2], xyzw[3]);
+    if (q.LengthSq() < 1e-12f) {
+        return JPH::Quat::sIdentity();
+    }
+    return q.Normalized();
+}
+
+} // namespace
+
+struct MmnJoltWorld {
+    // Declared before physics_system so physics_system is destroyed first.
+    JPH::TempAllocatorImpl temp_allocator;
+    JPH::JobSystemSingleThreaded job_system;
+    BroadPhaseLayerInterfaceImpl broad_phase_layer_interface;
+    ObjectVsBroadPhaseLayerFilterImpl object_vs_broad_phase_filter;
+    ObjectLayerPairFilterImpl object_layer_pair_filter;
+    JPH::Ref<MmdGroupFilter> group_filter;
+    JPH::PhysicsSystem physics_system;
+
+    explicit MmnJoltWorld(float gravity_y)
+        : temp_allocator(8 * 1024 * 1024)
+        , job_system(JPH::cMaxPhysicsJobs)
+        , group_filter(new MmdGroupFilter()) {
+        constexpr JPH::uint cMaxBodies = 8192;
+        constexpr JPH::uint cNumBodyMutexes = 0;
+        constexpr JPH::uint cMaxBodyPairs = 16384;
+        constexpr JPH::uint cMaxContactConstraints = 8192;
+
+        physics_system.Init(
+            cMaxBodies,
+            cNumBodyMutexes,
+            cMaxBodyPairs,
+            cMaxContactConstraints,
+            broad_phase_layer_interface,
+            object_vs_broad_phase_filter,
+            object_layer_pair_filter
+        );
+        physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
+    }
+};
+
+extern "C" {
+
+MmnJoltWorld *mmn_jolt_world_create(float gravity_y) {
+    ensure_jolt_initialized();
+    return new MmnJoltWorld(gravity_y);
+}
+
+void mmn_jolt_world_destroy(MmnJoltWorld *world) {
+    delete world;
+}
+
+void mmn_jolt_world_set_gravity(MmnJoltWorld *world, float gravity_y) {
+    if (!world) {
+        return;
+    }
+    world->physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
+}
+
+bool mmn_jolt_world_add_body(
+    MmnJoltWorld *world,
+    const MmnJoltBodyDesc *desc,
+    uint32_t *out_body_id
+) {
+    if (!world || !desc || !out_body_id) {
+        return false;
+    }
+
+    JPH::RefConst<JPH::Shape> shape;
+    switch (desc->shape_type) {
+    case MMN_SHAPE_SPHERE: {
+        const float r = std::max(desc->size[0], 1e-4f);
+        shape = new JPH::SphereShape(r);
+        break;
+    }
+    case MMN_SHAPE_BOX: {
+        const JPH::Vec3 half(
+            std::max(desc->size[0], 1e-4f),
+            std::max(desc->size[1], 1e-4f),
+            std::max(desc->size[2], 1e-4f)
+        );
+        shape = new JPH::BoxShape(half, std::min(0.005f, half.ReduceMin() * 0.25f));
+        break;
+    }
+    case MMN_SHAPE_CAPSULE: {
+        const float r = std::max(desc->size[0], 1e-4f);
+        const float hh = std::max(desc->size[1], 1e-4f);
+        shape = new JPH::CapsuleShape(hh, r);
+        break;
+    }
+    default:
+        return false;
+    }
+
+    const bool is_dynamic = (desc->motion_type == MMN_MOTION_DYNAMIC);
+    const JPH::EMotionType motion = is_dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic;
+    const JPH::ObjectLayer layer = is_dynamic ? Layers::MOVING : Layers::NON_MOVING;
+
+    const JPH::RVec3 pos(desc->position[0], desc->position[1], desc->position[2]);
+    const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
+
+    JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
+    settings.mLinearDamping = std::max(0.0f, desc->linear_damping);
+    settings.mAngularDamping = std::max(0.0f, desc->angular_damping);
+    settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
+    settings.mFriction = std::max(0.0f, desc->friction);
+    settings.mAllowSleeping = false;
+
+    if (is_dynamic) {
+        const float mass = std::max(desc->mass, 1e-4f);
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = mass;
+    }
+
+    const uint32_t sub_group =
+        (static_cast<uint32_t>(desc->collision_group & 0x0Fu))
+        | (static_cast<uint32_t>(desc->collision_mask) << 4);
+    settings.mCollisionGroup = JPH::CollisionGroup(world->group_filter.GetPtr(), 0, sub_group);
+
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    const JPH::BodyID id = bi.CreateAndAddBody(
+        settings,
+        is_dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate
+    );
+    if (id.IsInvalid()) {
+        return false;
+    }
+
+    *out_body_id = id.GetIndexAndSequenceNumber();
+    return true;
+}
+
+bool mmn_jolt_world_add_joint_6dof(
+    MmnJoltWorld *world,
+    const MmnJoltJointDesc *desc
+) {
+    if (!world || !desc) {
+        return false;
+    }
+
+    const JPH::BodyID id_a(desc->body_a);
+    const JPH::BodyID id_b(desc->body_b);
+    if (id_a.IsInvalid() || id_b.IsInvalid() || id_a == id_b) {
+        return false;
+    }
+
+    JPH::SixDOFConstraintSettings settings;
+    settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+    const JPH::RVec3 pos(desc->position[0], desc->position[1], desc->position[2]);
+    const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
+    const JPH::Vec3 axis_x = rot * JPH::Vec3::sAxisX();
+    const JPH::Vec3 axis_y = rot * JPH::Vec3::sAxisY();
+
+    settings.mPosition1 = pos;
+    settings.mAxisX1 = axis_x;
+    settings.mAxisY1 = axis_y;
+    settings.mPosition2 = pos;
+    settings.mAxisX2 = axis_x;
+    settings.mAxisY2 = axis_y;
+    settings.mSwingType = JPH::ESwingType::Pyramid;
+
+    using EAxis = JPH::SixDOFConstraintSettings::EAxis;
+    for (int i = 0; i < 3; ++i) {
+        const auto axis = static_cast<EAxis>(EAxis::TranslationX + i);
+        const float lo = desc->position_min[i];
+        const float hi = desc->position_max[i];
+        if (lo > hi) {
+            settings.MakeFixedAxis(axis);
+        } else if (std::abs(lo) < 1e-6f && std::abs(hi) < 1e-6f) {
+            settings.MakeFixedAxis(axis);
+        } else {
+            settings.SetLimitedAxis(axis, lo, hi);
+        }
+        if (desc->position_spring[i] > 0.0f) {
+            const float k = desc->position_spring[i];
+            settings.mLimitsSpringSettings[i] = JPH::SpringSettings(
+                JPH::ESpringMode::StiffnessAndDamping,
+                k,
+                0.5f * std::sqrt(k)
+            );
+        }
+    }
+
+    for (int i = 0; i < 3; ++i) {
+        const auto axis = static_cast<EAxis>(EAxis::RotationX + i);
+        const float lo = std::clamp(desc->rotation_min[i], -JPH::JPH_PI, JPH::JPH_PI);
+        const float hi = std::clamp(desc->rotation_max[i], -JPH::JPH_PI, JPH::JPH_PI);
+        if (lo > hi) {
+            settings.MakeFixedAxis(axis);
+        } else if (std::abs(lo) < 1e-6f && std::abs(hi) < 1e-6f) {
+            settings.MakeFixedAxis(axis);
+        } else {
+            settings.SetLimitedAxis(axis, lo, hi);
+        }
+        if (desc->rotation_spring[i] > 0.0f) {
+            const float k = desc->rotation_spring[i];
+            settings.mMotorSettings[axis] = JPH::MotorSettings(
+                JPH::ESpringMode::StiffnessAndDamping,
+                k,
+                0.5f * std::sqrt(k)
+            );
+        }
+    }
+
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
+    {
+        const JPH::BodyID ids[2] = { id_a, id_b };
+        JPH::BodyLockMultiWrite lock(world->physics_system.GetBodyLockInterface(), ids, 2);
+        JPH::Body *b1 = lock.GetBody(0);
+        JPH::Body *b2 = lock.GetBody(1);
+        if (!b1 || !b2 || (!b1->IsDynamic() && !b2->IsDynamic())) {
+            return false;
+        }
+        constraint = settings.Create(*b1, *b2);
+    }
+
+    if (!constraint) {
+        return false;
+    }
+
+    auto *six_dof = static_cast<JPH::SixDOFConstraint *>(constraint.GetPtr());
+    for (int i = 0; i < 3; ++i) {
+        if (desc->rotation_spring[i] > 0.0f) {
+            six_dof->SetMotorState(
+                static_cast<EAxis>(EAxis::RotationX + i),
+                JPH::EMotorState::Position
+            );
+        }
+    }
+    six_dof->SetTargetOrientationCS(JPH::Quat::sIdentity());
+
+    world->physics_system.AddConstraint(constraint);
+    return true;
+}
+
+void mmn_jolt_world_set_body_transform(
+    MmnJoltWorld *world,
+    uint32_t body_id,
+    const float position[3],
+    const float rotation_xyzw[4]
+) {
+    if (!world || !position || !rotation_xyzw) {
+        return;
+    }
+    const JPH::BodyID id(body_id);
+    if (id.IsInvalid()) {
+        return;
+    }
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    bi.SetPositionAndRotation(
+        id,
+        JPH::RVec3(position[0], position[1], position[2]),
+        to_jolt_quat(rotation_xyzw),
+        JPH::EActivation::Activate
+    );
+}
+
+bool mmn_jolt_world_get_body_transform(
+    const MmnJoltWorld *world,
+    uint32_t body_id,
+    float out_position[3],
+    float out_rotation_xyzw[4]
+) {
+    if (!world || !out_position || !out_rotation_xyzw) {
+        return false;
+    }
+    const JPH::BodyID id(body_id);
+    if (id.IsInvalid()) {
+        return false;
+    }
+    JPH::RVec3 pos;
+    JPH::Quat rot;
+    world->physics_system.GetBodyInterface().GetPositionAndRotation(id, pos, rot);
+    out_position[0] = static_cast<float>(pos.GetX());
+    out_position[1] = static_cast<float>(pos.GetY());
+    out_position[2] = static_cast<float>(pos.GetZ());
+    out_rotation_xyzw[0] = rot.GetX();
+    out_rotation_xyzw[1] = rot.GetY();
+    out_rotation_xyzw[2] = rot.GetZ();
+    out_rotation_xyzw[3] = rot.GetW();
+    return true;
+}
+
+void mmn_jolt_world_optimize_broadphase(MmnJoltWorld *world) {
+    if (!world) {
+        return;
+    }
+    world->physics_system.OptimizeBroadPhase();
+}
+
+void mmn_jolt_world_step(MmnJoltWorld *world, float dt_seconds, int32_t collision_steps) {
+    if (!world || dt_seconds <= 0.0f) {
+        return;
+    }
+    const int steps = std::max<int32_t>(collision_steps, 1);
+    world->physics_system.Update(dt_seconds, steps, &world->temp_allocator, &world->job_system);
+}
+
+} // extern "C"

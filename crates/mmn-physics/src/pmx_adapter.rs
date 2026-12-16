@@ -1,0 +1,254 @@
+//! Adapter mapping PMX rigid bodies and 6-DOF spring joints into [`JoltPhysicsWorld`]
+//! and synchronizing transforms with [`mmn_core::SkeletonState`].
+
+use glam::{EulerRot, Mat4, Quat, Vec3};
+use mmn_core::{
+    jolt_to_mmd_position, mmd_to_jolt_position, Skeleton, SkeletonState, MMD_TO_METERS,
+};
+use mmn_formats::pmx::{
+    PmxJoint, PmxRigidBody, RIGID_BODY_SHAPE_BOX, RIGID_BODY_SHAPE_CAPSULE,
+    RIGID_BODY_SHAPE_SPHERE,
+};
+
+use crate::types::{
+    BodyHandle, BodyMode, ColliderShape, Joint6DofConfig, PhysicsError, RigidBodyConfig,
+};
+use crate::JoltPhysicsWorld;
+
+/// Converts an MMD left-handed quaternion into Jolt right-handed space (Z-mirrored).
+#[inline]
+pub fn mmd_quat_to_jolt(q: Quat) -> Quat {
+    Quat::from_xyzw(-q.x, -q.y, q.z, q.w).normalize()
+}
+
+/// Converts a Jolt right-handed quaternion back into MMD left-handed space (Z-mirrored).
+#[inline]
+pub fn jolt_quat_to_mmd(q: Quat) -> Quat {
+    Quat::from_xyzw(-q.x, -q.y, q.z, q.w).normalize()
+}
+
+/// Converts MMD Euler angles `(rx, ry, rz)` in radians to a Jolt quaternion.
+#[inline]
+pub fn mmd_euler_to_jolt_quat(euler_rad: [f32; 3]) -> Quat {
+    let q_mmd = Quat::from_euler(EulerRot::YXZ, euler_rad[1], euler_rad[0], euler_rad[2]);
+    mmd_quat_to_jolt(q_mmd)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BoundRigidBody {
+    handle: BodyHandle,
+    bone_index: Option<usize>,
+    mode: BodyMode,
+    body_in_bone: Mat4,
+    bone_in_body: Mat4,
+}
+
+/// Bound PMX rigid-body and joint rig inside a [`JoltPhysicsWorld`].
+#[derive(Debug, Default)]
+pub struct PmxPhysicsRig {
+    bodies: Vec<BoundRigidBody>,
+    joint_count: usize,
+}
+
+impl PmxPhysicsRig {
+    /// Creates all PMX rigid bodies and 6-DOF spring joints in `world`.
+    pub fn from_pmx(
+        world: &mut JoltPhysicsWorld,
+        pmx_bodies: &[PmxRigidBody],
+        pmx_joints: &[PmxJoint],
+        skeleton: &Skeleton,
+    ) -> Result<Self, PhysicsError> {
+        let mut bodies = Vec::with_capacity(pmx_bodies.len());
+
+        for rb in pmx_bodies {
+            let shape = match rb.shape {
+                RIGID_BODY_SHAPE_SPHERE => ColliderShape::Sphere {
+                    radius: rb.size[0] * MMD_TO_METERS,
+                },
+                RIGID_BODY_SHAPE_BOX => ColliderShape::Box {
+                    half_extents: Vec3::from_array(rb.size) * MMD_TO_METERS,
+                },
+                RIGID_BODY_SHAPE_CAPSULE => ColliderShape::Capsule {
+                    radius: rb.size[0] * MMD_TO_METERS,
+                    half_height: rb.size[1] * 0.5 * MMD_TO_METERS,
+                },
+                _ => return Err(PhysicsError::InvalidBody),
+            };
+
+            let mode = match rb.mode {
+                0 => BodyMode::Kinematic,
+                1 => BodyMode::Dynamic,
+                2 => BodyMode::DynamicBonePos,
+                _ => BodyMode::Dynamic,
+            };
+
+            let mmd_pos = Vec3::from_array(rb.position);
+            let mmd_rot = Quat::from_euler(
+                EulerRot::YXZ,
+                rb.rotation[1],
+                rb.rotation[0],
+                rb.rotation[2],
+            );
+
+            let cfg = RigidBodyConfig {
+                shape,
+                position: mmd_to_jolt_position(mmd_pos),
+                rotation: mmd_quat_to_jolt(mmd_rot),
+                mode,
+                mass: rb.mass,
+                linear_damping: rb.linear_damping,
+                angular_damping: rb.angular_damping,
+                restitution: rb.restitution,
+                friction: rb.friction,
+                collision_group: rb.group,
+                collision_mask: rb.non_collision_mask,
+            };
+
+            let handle = world.add_rigid_body(&cfg)?;
+
+            let bone_index = rb.bone.map(|idx| idx as usize).filter(|&i| i < skeleton.len());
+            let (body_in_bone, bone_in_body) = if let Some(bi) = bone_index {
+                let bone_bind = Mat4::from_translation(skeleton.bones()[bi].bind_position);
+                let body_bind = Mat4::from_rotation_translation(mmd_rot, mmd_pos);
+                (bone_bind.inverse() * body_bind, body_bind.inverse() * bone_bind)
+            } else {
+                (Mat4::IDENTITY, Mat4::IDENTITY)
+            };
+
+            bodies.push(BoundRigidBody {
+                handle,
+                bone_index,
+                mode,
+                body_in_bone,
+                bone_in_body,
+            });
+        }
+
+        let mut joint_count = 0usize;
+        for j in pmx_joints {
+            let a = j.rigid_body_a as usize;
+            let b = j.rigid_body_b as usize;
+            if a >= bodies.len() || b >= bodies.len() || a == b {
+                continue;
+            }
+            if bodies[a].mode == BodyMode::Kinematic && bodies[b].mode == BodyMode::Kinematic {
+                continue;
+            }
+
+            let joint_cfg = Joint6DofConfig {
+                body_a: bodies[a].handle,
+                body_b: bodies[b].handle,
+                position: mmd_to_jolt_position(Vec3::from_array(j.position)),
+                rotation: mmd_euler_to_jolt_quat(j.rotation),
+                position_min: Vec3::new(
+                    j.position_min[0] * MMD_TO_METERS,
+                    j.position_min[1] * MMD_TO_METERS,
+                    -j.position_max[2] * MMD_TO_METERS,
+                ),
+                position_max: Vec3::new(
+                    j.position_max[0] * MMD_TO_METERS,
+                    j.position_max[1] * MMD_TO_METERS,
+                    -j.position_min[2] * MMD_TO_METERS,
+                ),
+                rotation_min: Vec3::new(-j.rotation_max[0], -j.rotation_max[1], j.rotation_min[2]),
+                rotation_max: Vec3::new(-j.rotation_min[0], -j.rotation_min[1], j.rotation_max[2]),
+                position_spring: Vec3::from_array(j.position_spring),
+                rotation_spring: Vec3::from_array(j.rotation_spring),
+            };
+
+            if world.add_joint_6dof(&joint_cfg).is_ok() {
+                joint_count += 1;
+            }
+        }
+
+        world.optimize_broadphase();
+
+        Ok(Self {
+            bodies,
+            joint_count,
+        })
+    }
+
+    /// Number of bound rigid bodies.
+    pub fn body_count(&self) -> usize {
+        self.bodies.len()
+    }
+
+    /// Number of active 6-DOF joints created.
+    pub fn joint_count(&self) -> usize {
+        self.joint_count
+    }
+
+    /// Returns the opaque handle of body `index`, if in bounds.
+    pub fn body_handle(&self, index: usize) -> Option<BodyHandle> {
+        self.bodies.get(index).map(|b| b.handle)
+    }
+
+    /// Pushes kinematic bone transforms from `state` into Jolt before stepping physics.
+    pub fn sync_before_physics(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
+        for body in &self.bodies {
+            if body.mode != BodyMode::Kinematic {
+                continue;
+            }
+            let Some(bone_idx) = body.bone_index else {
+                continue;
+            };
+            if bone_idx >= state.world_matrices.len() {
+                continue;
+            }
+            let body_mmd_world = state.world_matrices[bone_idx] * body.body_in_bone;
+            if !body_mmd_world.is_finite() {
+                continue;
+            }
+            let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
+            let _ = world.set_body_transform(
+                body.handle,
+                mmd_to_jolt_position(pos_mmd),
+                mmd_quat_to_jolt(rot_mmd),
+            );
+        }
+    }
+
+    /// Pulls dynamic rigid-body transforms from Jolt into `state` after stepping physics.
+    ///
+    /// Preserves FK bone world translation for [`BodyMode::DynamicBonePos`] and guards
+    /// against non-finite transforms.
+    pub fn sync_after_physics(
+        &self,
+        world: &JoltPhysicsWorld,
+        skeleton: &Skeleton,
+        state: &mut SkeletonState,
+    ) {
+        for body in &self.bodies {
+            if body.mode == BodyMode::Kinematic {
+                continue;
+            }
+            let Some(bone_idx) = body.bone_index else {
+                continue;
+            };
+            if bone_idx >= state.world_matrices.len() || bone_idx >= skeleton.len() {
+                continue;
+            }
+
+            let Ok((jolt_pos, jolt_rot)) = world.get_body_transform(body.handle) else {
+                continue;
+            };
+            let body_mmd_pos = jolt_to_mmd_position(jolt_pos);
+            let body_mmd_rot = jolt_quat_to_mmd(jolt_rot);
+            let mut bone_mmd_world =
+                Mat4::from_rotation_translation(body_mmd_rot, body_mmd_pos) * body.bone_in_body;
+
+            if body.mode == BodyMode::DynamicBonePos {
+                bone_mmd_world.w_axis = state.world_matrices[bone_idx].w_axis;
+            }
+
+            if !bone_mmd_world.is_finite() {
+                continue;
+            }
+
+            state.world_matrices[bone_idx] = bone_mmd_world;
+            let bind_pos = skeleton.bones()[bone_idx].bind_position;
+            state.skin_matrices[bone_idx] = bone_mmd_world * Mat4::from_translation(-bind_pos);
+        }
+    }
+}

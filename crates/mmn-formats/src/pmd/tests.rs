@@ -346,3 +346,18 @@ fn malformed_corpus_never_panics() {
         let _ = parse(bytes, &Limits::default());
     });
 }
+
+#[test]
+fn parses_standard_pmd_v1_header_and_rejects_unsupported_version() {
+    let mut bytes = minimal_pmd();
+    // Standard MMD PMD 1.0 header bytes (`Pmd` + `1.0f32` LE = 0x3F800000).
+    assert_eq!(&bytes[..7], &[0x50, 0x6D, 0x64, 0x00, 0x00, 0x80, 0x3F]);
+    let model = parse(&bytes, &Limits::default()).unwrap();
+    assert!((model.header.version - 1.0).abs() < 1e-6);
+
+    bytes[3..7].copy_from_slice(&2.0f32.to_le_bytes());
+    assert_eq!(
+        parse(&bytes, &Limits::default()),
+        Err(FormatError::Unsupported("PMD version"))
+    );
+}
