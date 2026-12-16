@@ -154,12 +154,10 @@ pub fn solve_fabrik_chain(skeleton: &Skeleton, chain: &IkChain, state: &mut Skel
             continue;
         }
         let delta_world = Quat::from_rotation_arc(cur / cl, want / wl);
-        let parent_rot = skeleton.bones()[bone]
-            .parent
-            .map_or(Quat::IDENTITY, |p| {
-                let (_, rot, _) = state.world_matrices[p].to_scale_rotation_translation();
-                rot.normalize()
-            });
+        let parent_rot = skeleton.bones()[bone].parent.map_or(Quat::IDENTITY, |p| {
+            let (_, rot, _) = state.world_matrices[p].to_scale_rotation_translation();
+            rot.normalize()
+        });
         let delta_local = (parent_rot.inverse() * delta_world * parent_rot).normalize();
         let next = (delta_local * state.local_rotations[bone]).normalize();
         if next.is_finite() {
@@ -274,7 +272,10 @@ mod tests {
         solve_fabrik_chain(&skel, &chain, &mut state);
         let eff = state.world_position(2);
         let target = state.world_position(3);
-        assert!(eff.distance(target) < 1e-3, "effector {eff:?} target {target:?}");
+        assert!(
+            eff.distance(target) < 1e-3,
+            "effector {eff:?} target {target:?}"
+        );
     }
 
     #[test]
