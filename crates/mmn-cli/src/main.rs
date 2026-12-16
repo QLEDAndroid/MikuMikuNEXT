@@ -137,10 +137,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            let tracks = input_vmd
-                .as_ref()
-                .map(build_vmd_tracks)
-                .unwrap_or_default();
+            let tracks = input_vmd.as_ref().map(build_vmd_tracks).unwrap_or_default();
 
             let bone_names: Vec<String> = pmx_model
                 .bones
