@@ -1,0 +1,136 @@
+import { completeSteps as finish } from "../../tests/support/completeSteps.js";
+import { unknownTarget } from "./targetIdentity.js";
+import { describe, expect, it, vi } from "vitest";
+import { createAnalysisProfile } from "./analysisProfile.js";
+import {
+  createEvidence,
+  createImmutableEvidenceSteps,
+  isImmutableEvidence,
+  parseEvidence,
+} from "./evidence.js";
+import { freezeJsonSnapshot } from "./immutableJson.js";
+import * as jsonStringBytes from "./jsonStringByteLength.js";
+import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import {
+  jsonValueValidationSteps,
+  MAX_JSON_DEPTH,
+  type JsonValue,
+} from "./jsonValue.js";
+
+const provider = {
+  id: "cooperative",
+  name: "Cooperative fixture",
+  version: "1",
+};
+const target = {
+  path: "/artifact",
+  sha256: "a".repeat(64),
+  format: "file",
+} as const;
+
+describe("cooperative immutable Evidence", () => {
+  it.each([false, true])(
+    "preserves the complete envelope and identifier (profile: %s)",
+    (profiled) => {
+      const result = freezeJsonSnapshot({
+        ["__proto__"]: { preserved: [1, "\ud800", "😀", null] },
+        constructor: "ordinary member",
+        long: 'quote"\\\n😀'.repeat(5000),
+      });
+      const observation = {
+        operation: "inspect",
+        parameters: { ["__proto__"]: "caller-selected" },
+        result,
+        rawResult: { retained: true },
+        ...(profiled
+          ? { analysisProfile: createAnalysisProfile(provider, {}) }
+          : {}),
+      };
+      const ordinary = createEvidence(target, provider, observation);
+      const cooperative = finish(
+        createImmutableEvidenceSteps(target, provider, observation),
+      );
+      expect(JSON.stringify(cooperative)).toBe(JSON.stringify(ordinary));
+      expect(cooperative.normalized_result).toBe(result);
+      expect(isImmutableEvidence(cooperative)).toBe(true);
+      expect(parseEvidence(cooperative)).toBe(cooperative);
+      expect(parseEvidence(JSON.parse(JSON.stringify(cooperative)))).toEqual(
+        ordinary,
+      );
+      // Its digest measured the result, so its exact size needs no walk.
+      const walk = vi.spyOn(jsonStringBytes, "jsonStringByteLength");
+      try {
+        expect(jsonValueByteLength(cooperative)).toBe(
+          Buffer.byteLength(JSON.stringify(cooperative)),
+        );
+        expect(walk).not.toHaveBeenCalled();
+      } finally {
+        walk.mockRestore();
+      }
+      expect(jsonValueByteLength(ordinary)).toBe(
+        Buffer.byteLength(JSON.stringify(ordinary)),
+      );
+    },
+  );
+
+  it("retains scalar results and unavailable-subject limitations", () => {
+    const observation = { operation: "inspect", parameters: {}, result: null };
+    expect(
+      finish(
+        createImmutableEvidenceSteps(
+          unknownTarget("not-observed"),
+          provider,
+          observation,
+        ),
+      ),
+    ).toEqual(
+      createEvidence(unknownTarget("not-observed"), provider, observation),
+    );
+  });
+
+  it("rejects mutable results and mismatched producer profiles", () => {
+    expect(() =>
+      finish(
+        createImmutableEvidenceSteps(target, provider, {
+          operation: "inspect",
+          parameters: {},
+          result: { borrowed: true },
+        }),
+      ),
+    ).toThrow("authenticated immutable result");
+    expect(() =>
+      finish(
+        createImmutableEvidenceSteps(target, provider, {
+          operation: "inspect",
+          parameters: {},
+          result: freezeJsonSnapshot({ value: true }),
+          analysisProfile: createAnalysisProfile(
+            { ...provider, id: "different" },
+            {},
+          ),
+        }),
+      ),
+    ).toThrow("profile provider");
+  });
+
+  it("does not cache an interrupted depth validation as successful", () => {
+    let nested: JsonValue = 1;
+    for (let index = 0; index <= MAX_JSON_DEPTH; index += 1)
+      nested = { nested };
+    // Enough members before the over-deep one that validation yields first.
+    const result = freezeJsonSnapshot([
+      ...Array<JsonValue>(5000).fill(null),
+      nested,
+    ]);
+    const validation = jsonValueValidationSteps(result);
+    expect(validation.next().done).toBe(false);
+    validation.return(undefined);
+    const observation = { operation: "inspect", parameters: {}, result };
+    expect(() =>
+      finish(createImmutableEvidenceSteps(target, provider, observation)),
+    ).toThrow("maximum nesting depth");
+    expect(() => createEvidence(target, provider, observation)).toThrow(
+      "maximum nesting depth",
+    );
+  });
+});

@@ -1,0 +1,11 @@
+[package]
+name = "mmn-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mmn-core.workspace = true
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,365 @@
+/*
+ * PostProcessOcclusionGTAO.fxsub - Ground-Truth Ambient Occlusion (XeGTAO)
+ *
+ * Based on Intel XeGTAO / Jorge Jimenez (Activision) Ground-Truth Ambient Occlusion.
+ * Features:
+ * - Cosine-weighted analytical horizon integration per slice with projective normal weighting
+ * - Exact directional bent normal accumulation (Jimenez 2016 / XeGTAO Algorithm 2)
+ * - Depth-aware thickness heuristic falloff preventing character silhouette halos
+ * - Slope-compensated bilateral cross-filtering with scale-invariant depth & normal rejection
+ * - Temporal reprojection denoiser with neighborhood box clamping
+ */
+
+#if SSDO_QUALITY == 1
+#	define GTAO_SLICE_COUNT 2
+#	define GTAO_STEPS_PER_SLICE 4
+#	define SSDO_BLUR_RADIUS 4
+#elif SSDO_QUALITY == 2
+#	define GTAO_SLICE_COUNT 3
+#	define GTAO_STEPS_PER_SLICE 4
+#	define SSDO_BLUR_RADIUS 6
+#elif SSDO_QUALITY == 3
+#	define GTAO_SLICE_COUNT 4
+#	define GTAO_STEPS_PER_SLICE 6
+#	define SSDO_BLUR_RADIUS 6
+#elif SSDO_QUALITY == 4
+#	define GTAO_SLICE_COUNT 6
+#	define GTAO_STEPS_PER_SLICE 6
+#	define SSDO_BLUR_RADIUS 6
+#elif SSDO_QUALITY == 5
+#	define GTAO_SLICE_COUNT 8
+#	define GTAO_STEPS_PER_SLICE 8
+#	define SSDO_BLUR_RADIUS 6
+#elif SSDO_QUALITY == 6
+#	define GTAO_SLICE_COUNT 12
+#	define GTAO_STEPS_PER_SLICE 8
+#	define SSDO_BLUR_RADIUS 6
+#else
+#	define GTAO_SLICE_COUNT 3
+#	define GTAO_STEPS_PER_SLICE 4
+#	define SSDO_BLUR_RADIUS 6
+#endif
+
+#ifndef HALF_PI
+#	define HALF_PI 1.57079632679f
+#endif
+
+#define XE_GTAO_DEFAULT_RADIUS_MULTIPLIER          1.457f
+#define XE_GTAO_DEFAULT_FALLOFF_RANGE              0.615f
+#define XE_GTAO_DEFAULT_SAMPLE_DISTRIBUTION_POWER  2.0f
+#define XE_GTAO_DEFAULT_THIN_OCCLUDER_COMPENSATION 0.35f
+
+float linearizeDepth(float2 uv)
+{
+	return tex2Dlod(Gbuffer8Map, float4(uv, 0, 0)).r;
+}
+
+float3 GetNormal(float2 uv)
+{
+	float4 MRT6 = tex2Dlod(Gbuffer6Map, float4(uv, 0, 0));
+	return DecodeGBufferNormal(MRT6);
+}
+
+// Evaluates the clamped horizon cosine for a single sample in one GTAO slice direction.
+// Applies quadratic falloff, thickness heuristic and behind-surface rejection weights.
+// Returns lowHorizonCos unchanged when the sample is out of range or too close.
+float GTAOSampleHorizonCos(
+	float3 sampleDelta, float3 viewVec,
+	float lowHorizonCos, float effectRadius,
+	float maxThickness, float maxBehind)
+{
+	float sampleDistSq = dot(sampleDelta, sampleDelta);
+	if (sampleDistSq < 1e-8f || sampleDistSq >= effectRadius * effectRadius)
+		return lowHorizonCos;
+
+	float invSampleDist = rsqrt(sampleDistSq);
+	float sampleDist    = sampleDistSq * invSampleDist;
+	float3 hvec         = sampleDelta * invSampleDist;
+	float falloff       = saturate(1.0f - sampleDistSq / (effectRadius * effectRadius));
+	float distInFront   = max(0.0f, -sampleDelta.z);
+	float thickness     = saturate(1.0f - max(0.0f, distInFront - maxThickness * 0.2f) / maxThickness);
+	float behind        = saturate(1.0f - max(0.0f, sampleDelta.z) / maxBehind);
+	float weight        = falloff * thickness * behind;
+	return lerp(lowHorizonCos, dot(hvec, viewVec), weight);
+}
+
+// Builds rotation matrix from (0,0,-1) to viewVec [Jimenez 2016 / XeGTAO]
+float3x3 XeGTAO_RotFromToMatrix(float3 from, float3 to)
+{
+	float e = dot(from, to);
+	float f = abs(e);
+	if (f > 0.9997f)
+	{
+		return float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+	}
+	float3 v = cross(from, to);
+	float h = 1.0f / (1.0f + e);
+	float hvx = h * v.x;
+	float hvz = h * v.z;
+	float hvxy = hvx * v.y;
+	float hvxz = hvx * v.z;
+	float hvyz = hvz * v.y;
+
+	float3x3 mtx;
+	mtx[0] = float3(e + hvx * v.x, hvxy - v.z, hvxz + v.y);
+	mtx[1] = float3(hvxy + v.z, e + h * v.y * v.y, hvyz - v.x);
+	mtx[2] = float3(hvxz - v.y, hvyz + v.x, e + hvz * v.z);
+	return mtx;
+}
+
+float4 ScreenSpaceDirOccPassVS(
+	in float4 Position : POSITION,
+	in float4 Texcoord : TEXCOORD,
+	out float4 oTexcoord0 : TEXCOORD0) : POSITION
+{
+	oTexcoord0.xy = Texcoord.xy + ViewportOffset;
+	oTexcoord0.zw = Texcoord.xy * ViewportSize;
+	return Position;
+}
+
+float4 ScreenSpaceDirOccPassPS(in float4 uv : TEXCOORD0, in float2 screen : SV_POSITION) : COLOR
+{
+	float centerDepth = linearizeDepth(uv.xy);
+
+	// Early out for background/sky pixels
+	if (centerDepth <= 1e-4f)
+	{
+		return float4(0.5f, 0.5f, 0.5f, 1.0f);
+	}
+
+	float4 projConstant = GetProjConstant();
+	float3 vPos = GetViewPosition(projConstant, uv.xy, centerDepth);
+	float3 viewNormal = GetNormal(uv.xy);
+	float3 viewVec = normalize(-vPos);
+
+	// Stabilize silhouette grazing-angle normals to prevent sign-flipping and terminator black speckles
+	viewNormal = normalize(viewNormal + max(0.0f, 0.08f - dot(viewNormal, viewVec)) * viewVec);
+
+	// Calibrated world-space radius for MMD scale (character height ~15-20 units)
+	float baseRadius = lerp(lerp(1.5f, 3.5f, mSSAORadiusP), 0.5f, mSSAORadiusM);
+	float effectRadius = baseRadius;
+
+	float projScale = ViewportSize.y * 0.5f * matProject._m22;
+	float maxRadiusPixels = mAmbientOcclusionMaxRadiusPixelPercentage * ViewportSize.y;
+	float screenspaceRadius = clamp((effectRadius * projScale) / max(centerDepth, 0.1f), (float)GTAO_STEPS_PER_SLICE, maxRadiusPixels);
+
+	// Avoid sampling center pixel / acne
+	const float pixelTooCloseThreshold = 1.3f;
+	float minS = pixelTooCloseThreshold / max(screenspaceRadius, 1e-4f);
+
+#if AA_QUALITY == 6
+	int frameCounter = (int)fmod(time * 60.0f, 16.0f);
+#else
+	int frameCounter = 0;
+#endif
+	float2 sampleRandom = float2(InterleavedGradientNoise(screen, frameCounter), PseudoRandom(screen + frameCounter));
+	float noiseSlice = sampleRandom.x;
+	float noiseSample = sampleRandom.y;
+
+	float totalVisibility = 0.0f;
+	float3 bentNormalAcc = 0.0f;
+	float sliceAngleStep = PI / (float)GTAO_SLICE_COUNT;
+
+	float maxThickness = max(0.35f, effectRadius * 0.25f);
+	float maxBehind = effectRadius * 0.75f;
+
+	[loop]
+	for (int i = 0; i < GTAO_SLICE_COUNT; ++i)
+	{
+		float phi = (float(i) + noiseSlice) * sliceAngleStep;
+		float cosPhi = cos(phi);
+		float sinPhi = sin(phi);
+
+		float2 omega = float2(cosPhi, -sinPhi) * screenspaceRadius;
+		float3 directionVec = float3(cosPhi, sinPhi, 0.0f);
+
+		// XeGTAO slice plane projection (orthoDirectionVec & axisVec) with zero-length singularity guards
+		float3 orthoDirectionVec = directionVec - dot(directionVec, viewVec) * viewVec;
+		float orthoLen = length(orthoDirectionVec);
+		if (orthoLen < 1e-4f)
+			continue;
+		orthoDirectionVec /= orthoLen;
+
+		float3 axisVec = cross(orthoDirectionVec, viewVec);
+		float axisLen = length(axisVec);
+		if (axisLen < 1e-4f)
+			continue;
+		axisVec /= axisLen;
+
+		float3 projectedNormalVec = viewNormal - axisVec * dot(viewNormal, axisVec);
+		float projLength = length(projectedNormalVec);
+		if (projLength < 1e-4f)
+			continue;
+
+		float dotOrtho = dot(orthoDirectionVec, projectedNormalVec);
+		float signNorm = (abs(dotOrtho) > 1e-4f) ? sign(dotOrtho) : 0.0f;
+		float cosNorm = clamp(dot(projectedNormalVec, viewVec) / projLength, -1.0f, 1.0f);
+		float sinNorm = sqrt(max(0.0f, 1.0f - cosNorm * cosNorm));
+		float n = signNorm * acos(cosNorm);
+		float sinN = signNorm * sinNorm;
+
+		// Tangent plane lower horizon cosine bounds (zero occlusion)
+		// Derived via trigonometric identities: cos(n +/- PI/2) = -/+ sin(n)
+		float lowHorizonCos0 = -sinN;
+		float lowHorizonCos1 =  sinN;
+
+		float horizonCos0 = lowHorizonCos0;
+		float horizonCos1 = lowHorizonCos1;
+
+		[loop]
+		for (int j = 0; j < GTAO_STEPS_PER_SLICE; ++j)
+		{
+			// Low-discrepancy R1 sequence noise per step
+			float stepBaseNoise = float(i + j * GTAO_STEPS_PER_SLICE) * 0.6180339887498948482f;
+			float stepNoise = frac(noiseSample + stepBaseNoise);
+
+			float s = (float(j) + stepNoise) / (float)GTAO_STEPS_PER_SLICE;
+			s = pow(s, XE_GTAO_DEFAULT_SAMPLE_DISTRIBUTION_POWER) + minS;
+
+			float2 sampleOffset = s * omega * ViewportOffset2;
+			float2 sampleScreenPos0 = uv.xy + sampleOffset;
+			float2 sampleScreenPos1 = uv.xy - sampleOffset;
+
+			float depth0 = linearizeDepth(sampleScreenPos0);
+			float depth1 = linearizeDepth(sampleScreenPos1);
+
+			// Positive direction (+dir)
+			if (depth0 > 1e-4f)
+			{
+				float3 sampleDelta0 = GetViewPosition(projConstant, sampleScreenPos0, depth0) - vPos;
+				horizonCos0 = max(horizonCos0, GTAOSampleHorizonCos(sampleDelta0, viewVec, lowHorizonCos0, effectRadius, maxThickness, maxBehind));
+			}
+
+			// Negative direction (-dir)
+			if (depth1 > 1e-4f)
+			{
+				float3 sampleDelta1 = GetViewPosition(projConstant, sampleScreenPos1, depth1) - vPos;
+				horizonCos1 = max(horizonCos1, GTAOSampleHorizonCos(sampleDelta1, viewVec, lowHorizonCos1, effectRadius, maxThickness, maxBehind));
+			}
+		}
+
+		// Grazing angle over-darkening compensation fudge [XeGTAO]
+		projLength = lerp(projLength, 1.0f, 0.05f);
+
+		horizonCos0 = clamp(horizonCos0, -1.0f, 1.0f);
+		horizonCos1 = clamp(horizonCos1, -1.0f, 1.0f);
+
+		float h0 = -acos(horizonCos1);
+		float h1 =  acos(horizonCos0);
+
+		// XeGTAO / Jimenez analytical slice visibility integral
+		float iarc0 = (cosNorm + 2.0f * h0 * sinN - cos(2.0f * h0 - n)) * 0.25f;
+		float iarc1 = (cosNorm + 2.0f * h1 * sinN - cos(2.0f * h1 - n)) * 0.25f;
+		float localVisibility = max(0.0f, projLength * (iarc0 + iarc1));
+		if (!isnan(localVisibility) && !isinf(localVisibility))
+		{
+			totalVisibility += localVisibility;
+		}
+
+		// Robust view-space bent normal accumulation
+		float3 tangent = cross(viewVec, axisVec);
+		float bentAngle = (h0 + h1) * 0.5f;
+		float3 sliceBentNormal = projLength * (viewVec * cos(bentAngle) - tangent * sin(bentAngle));
+		if (!any(isnan(sliceBentNormal)) && !any(isinf(sliceBentNormal)))
+		{
+			bentNormalAcc += sliceBentNormal;
+		}
+	}
+
+	totalVisibility /= (float)GTAO_SLICE_COUNT;
+	if (isnan(totalVisibility) || isinf(totalVisibility))
+	{
+		totalVisibility = 1.0f;
+	}
+	totalVisibility = saturate(totalVisibility);
+
+	if (any(isnan(bentNormalAcc)) || any(isinf(bentNormalAcc)) || length(bentNormalAcc) < 1e-4f)
+		bentNormalAcc = viewNormal;
+	else
+		bentNormalAcc = normalize(bentNormalAcc);
+
+	// Modulate AO by material-level SSAOVisibility mask: 0.0 means 0% AO (100% visible)
+	float ssaoMask = tex2Dlod(SSAOMapSamp, float4(uv.xy, 0, 0)).a;
+	totalVisibility = lerp(1.0f, totalVisibility, ssaoMask);
+
+	// Natural AO power curve without harsh crevice crushing
+	float aoPower = lerp(1.0f, 2.5f, mSSAOP) * (1.0f - mSSAOM);
+	float finalVisibility = pow(saturate(totalVisibility), max(aoPower, 0.01f));
+
+	float4 occlusion;
+	occlusion.xyz = bentNormalAcc * 0.5f + 0.5f;
+	occlusion.w = lerp(1.0f, finalVisibility, step(1e-4f, mSSAOScale));
+
+	return occlusion;
+}
+
+float4 ScreenSpaceDirOccBlurPS(
+	in float2 uv : TEXCOORD0,
+	in float3 viewdir : TEXCOORD1,
+	uniform sampler source,
+	uniform float2 offset) : COLOR
+{
+	float centerDepth = linearizeDepth(uv);
+	if (centerDepth <= 1e-4f)
+	{
+		return float4(0.5f, 0.5f, 0.5f, 1.0f);
+	}
+
+	float4 projConstant = GetProjConstant();
+	float3 centerNormal = GetNormal(uv);
+	float4 centerColor = tex2Dlod(source, float4(uv, 0, 0));
+	float totalWeight = 1.0f;
+	float4 totalColor = centerColor;
+
+	// Scale-invariant depth tolerance for smooth surface reconstruction without edge bleeding
+	float depthTolerance = max(centerDepth * 0.035f, 0.015f);
+
+	float blurSigma = SSDO_BLUR_RADIUS * 0.5f;
+	float spatialFalloff = 1.0f / (2.0f * blurSigma * blurSigma);
+
+	[unroll]
+	for (int r = 1; r <= SSDO_BLUR_RADIUS; ++r)
+	{
+		float spatialWeight = exp(-float(r * r) * spatialFalloff);
+		float2 uvOffset = offset * (float)r;
+
+		// --- Forward tap (+r) ---
+		float2 uvP = uv + uvOffset;
+		float depthP = linearizeDepth(uvP);
+		if (depthP > 1e-4f)
+		{
+			float3 normP = GetNormal(uvP);
+			float depthDeltaP = abs(depthP - centerDepth);
+			float depthWeightP = exp(-pow2(depthDeltaP / depthTolerance));
+			float normalWeightP = saturate(dot(centerNormal, normP));
+
+			float wP = spatialWeight * depthWeightP * normalWeightP;
+			totalColor += tex2Dlod(source, float4(uvP, 0, 0)) * wP;
+			totalWeight += wP;
+		}
+
+		// --- Backward tap (-r) ---
+		float2 uvM = uv - uvOffset;
+		float depthM = linearizeDepth(uvM);
+		if (depthM > 1e-4f)
+		{
+			float3 normM = GetNormal(uvM);
+			float depthDeltaM = abs(depthM - centerDepth);
+			float depthWeightM = exp(-pow2(depthDeltaM / depthTolerance));
+			float normalWeightM = saturate(dot(centerNormal, normM));
+
+			float wM = spatialWeight * depthWeightM * normalWeightM;
+			totalColor += tex2Dlod(source, float4(uvM, 0, 0)) * wM;
+			totalWeight += wM;
+		}
+	}
+
+	float4 blurred = totalColor / totalWeight;
+	if (length(blurred.xyz * 2.0f - 1.0f) > 1e-4f)
+	{
+		blurred.xyz = normalize(blurred.xyz * 2.0f - 1.0f) * 0.5f + 0.5f;
+	}
+	return blurred;
+}
+
+

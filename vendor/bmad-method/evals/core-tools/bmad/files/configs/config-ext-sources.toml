@@ -1,0 +1,6 @@
+[core.knowledge_sources.acme-design-wiki]
+kind = "mcp"
+tool = "confluence"
+target = "space = DESIGN"
+scope = ["design", "tokens", "brand", "components", "ux", "acme"]
+guidance = "Internal Acme design tokens, brand rules, or component library docs (fallback: https://wiki.acme.internal/design)"

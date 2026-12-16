@@ -1,0 +1,269 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { uniqueSortedBy } from "../domain/canonicalOrdering.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import {
+  createHistoricalSourceGraph,
+  historicalSourceInventoryHasPartialFacts,
+  historicalSourceIndexes,
+  historicalSourceParseFailureKey,
+  historicalSourceRelationshipKey,
+  type HistoricalSourceGraph,
+  type HistoricalSourceGraphInput,
+} from "../domain/referenceSourceGraph.js";
+import { err, ok, type Result } from "../domain/result.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+import { appendCleanupObservation } from "../domain/analysisErrorBase.js";
+import { readReferenceSource } from "../reference/ReferenceSourceReader.js";
+import type {
+  ReferenceSourceExclusionKind,
+  ReferenceSourceRead,
+  ReferenceSourceReaderError,
+} from "../reference/ReferenceSourceReaderTypes.js";
+import { parseReferenceSourceEntries } from "./ReferenceSourceImportEntries.js";
+import { readReferenceSourceVcs } from "./ReferenceSourceVcsAdapter.js";
+import {
+  cancelledReferenceSourceImport,
+  referenceSourceImportFailure,
+  type ReferenceSourceImportError,
+  type ReferenceSourceImportOptions,
+} from "./ReferenceSourceImportTypes.js";
+import {
+  prepareReferenceSourceImport,
+  type PreparedReferenceSourceImport,
+} from "./ReferenceSourceImportPolicy.js";
+
+/** Sort parse failures deterministically while retaining distinct reasons. */
+export const normalizeHistoricalSourceParseFailures = (
+  failures: HistoricalSourceGraphInput["parse_failures"],
+): HistoricalSourceGraphInput["parse_failures"] =>
+  uniqueSortedBy(failures, historicalSourceParseFailureKey, "first");
+
+const buildProvenance = (
+  options: ReferenceSourceImportOptions,
+): HistoricalSourceGraphInput["provenance"] => ({
+  importer: options.importer ?? "rea-reference-source-import",
+  importer_version: options.importerVersion ?? null,
+  caller: options.caller,
+});
+
+const sortExclusions = (
+  exclusions: HistoricalSourceGraphInput["exclusions"],
+): HistoricalSourceGraphInput["exclusions"] =>
+  [...exclusions].sort((left, right) => {
+    const byPath = compareUnicodeCodePoints(left.path, right.path);
+    if (byPath !== 0) return byPath;
+    const byReason = compareUnicodeCodePoints(left.reason, right.reason);
+    if (byReason !== 0) return byReason;
+    return compareUnicodeCodePoints(
+      "pattern" in left ? left.pattern : "",
+      "pattern" in right ? right.pattern : "",
+    );
+  });
+
+const createShouldExclude =
+  (
+    exclusions: HistoricalSourceGraphInput["exclusions"],
+    secrets: PreparedReferenceSourceImport["secrets"],
+    ignored: PreparedReferenceSourceImport["ignored"],
+  ): ((path: string, kind: ReferenceSourceExclusionKind) => boolean) =>
+  (path, kind) => {
+    // An entry of unknown kind may be a directory, so directory-only rules
+    // must still exclude it; this fails closed for caller-marked secrets.
+    const patternPaths =
+      kind === "directory"
+        ? [`${path}/`]
+        : kind === "unknown"
+          ? [path, `${path}/`]
+          : [path];
+    const firstMatch = (matcher: Pick<typeof secrets, "test">) => {
+      const results = patternPaths.map((patternPath) =>
+        matcher.test(patternPath),
+      );
+      return results.find(({ ignored }) => ignored) ?? results[0];
+    };
+    const secretMatch = firstMatch(secrets);
+    if (secretMatch?.ignored === true) {
+      if (!secretMatch.rule)
+        throw new Error(`Ignored secret path has no matching rule: ${path}`);
+      exclusions.push({
+        path,
+        entry_kind: kind,
+        reason: "configured-secret",
+        pattern: secretMatch.rule.pattern,
+      });
+      return true;
+    }
+    const match = firstMatch(ignored);
+    if (match?.ignored !== true) return false;
+    if (!match.rule)
+      throw new Error(`Ignored path has no matching rule: ${path}`);
+    const reason = match.rule.mark;
+    if (
+      reason !== "project-ignored" &&
+      reason !== "default-ignored" &&
+      reason !== "caller-excluded"
+    )
+      throw new Error(`Ignored path has unknown rule origin: ${path}`);
+    exclusions.push({
+      path,
+      entry_kind: kind,
+      reason,
+      pattern: match.rule.pattern,
+    });
+    return true;
+  };
+
+/**
+ * Import a reference source directory into a committed historical source graph.
+ *
+ * The import is deterministic, parallel-safe, and never executes source, hooks,
+ * git subprocesses, or network requests. Paths explicitly excluded by the
+ * caller's reference-source policy are omitted from the graph.
+ */
+export const importReferenceSource = async (
+  options: ReferenceSourceImportOptions,
+  resources: ArtifactResourceScope,
+): Promise<Result<HistoricalSourceGraph, ReferenceSourceImportError>> => {
+  if (isAborted(options.signal))
+    return err(cancelledReferenceSourceImport(options.signal.reason));
+  const prepared = await prepareReferenceSourceImport(options, resources);
+  if (!prepared.ok) return prepared;
+  const { ignored, root, secrets } = prepared.value;
+  if (isAborted(options.signal))
+    return err(cancelledReferenceSourceImport(options.signal.reason));
+
+  const exclusions: HistoricalSourceGraphInput["exclusions"] = [];
+  const shouldExclude = createShouldExclude(exclusions, secrets, ignored);
+
+  const [readResult, vcsResult] = await Promise.all([
+    readReferenceSource(root, resources, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      shouldExclude,
+      beforeDirectory: prepared.value.beforeDirectory,
+    }),
+    readReferenceSourceVcs(root, resources, options.signal),
+  ]);
+
+  if (!readResult.ok)
+    return err(
+      combineReadFailures(
+        readResult.error,
+        vcsResult.ok ? undefined : vcsResult.error,
+        readResult.error.partial,
+      ),
+    );
+  if (!vcsResult.ok)
+    return err(
+      combineReadFailures(vcsResult.error, undefined, readResult.value),
+    );
+
+  const vcs = vcsResult.value;
+
+  if (isAborted(options.signal))
+    return err(
+      cancelledReferenceSourceImport(options.signal.reason, readResult.value),
+    );
+
+  const read = readResult.value;
+  const { entries, relationships, parseFailures, limitations } =
+    parseReferenceSourceEntries(
+      read,
+      exclusions,
+      options.signal,
+      options.memberMutationAllowance,
+    );
+
+  if (isAborted(options.signal))
+    return err(cancelledReferenceSourceImport(options.signal.reason, read));
+
+  const uniqueRelationships = uniqueSortedBy(
+    relationships,
+    historicalSourceRelationshipKey,
+    "first",
+  );
+  const uniqueFailures = normalizeHistoricalSourceParseFailures(parseFailures);
+
+  const inventory = {
+    entries: [...entries].sort((left, right) =>
+      compareUnicodeCodePoints(left.path, right.path),
+    ),
+    relationships: uniqueRelationships,
+    parse_failures: uniqueFailures,
+    exclusions: sortExclusions(exclusions),
+  };
+  const sortedLimitations = [...limitations].sort(compareUnicodeCodePoints);
+
+  const input: HistoricalSourceGraphInput = {
+    schema: "HistoricalSourceGraph",
+    authority: "historical-reference",
+    root_alias: "$REFERENCE_ROOT",
+    inventory_state: historicalSourceInventoryHasPartialFacts({
+      ...inventory,
+      limitations: sortedLimitations,
+    })
+      ? "partial"
+      : "complete",
+    ...inventory,
+    ...historicalSourceIndexes(inventory.entries),
+    vcs,
+    provenance: buildProvenance(options),
+    limitations: sortedLimitations,
+  };
+
+  try {
+    return ok(createHistoricalSourceGraph(input));
+  } catch (cause: unknown) {
+    return err(
+      referenceSourceImportFailure(
+        "parse",
+        cause instanceof Error ? cause.message : "Graph failed validation",
+      ),
+    );
+  }
+};
+
+const combineReadFailures = (
+  inventory: ReferenceSourceReaderError,
+  metadata: ReferenceSourceReaderError | undefined,
+  partial: ReferenceSourceRead | undefined,
+): ReferenceSourceImportError => {
+  const primary =
+    inventory.code === "cancelled" &&
+    metadata !== undefined &&
+    metadata.code !== "cancelled"
+      ? metadata
+      : inventory;
+  const other = primary === inventory ? metadata : inventory;
+  const cleanup =
+    other?.cleanup === undefined
+      ? primary.cleanup
+      : appendCleanupObservation(primary.cleanup, other.cleanup);
+  const message =
+    other === undefined || other.code === "cancelled"
+      ? primary.message
+      : `${primary.message}; additional reference failure: ${other.message}`;
+  const cause =
+    other === undefined || other.code === "cancelled"
+      ? primary.cause
+      : new AggregateError(
+          [primary, other],
+          "Reference source inventory and metadata both failed",
+          { cause: primary },
+        );
+  const secondaryCancellation =
+    primary.secondaryCancellation ??
+    other?.secondaryCancellation ??
+    (other?.code === "cancelled" && primary.code !== "cancelled"
+      ? { cause: other.cause }
+      : undefined);
+  return {
+    ...referenceSourceImportFailure(primary.code, message),
+    ...(primary.remediationAction === undefined
+      ? {}
+      : { remediationAction: primary.remediationAction }),
+    ...(cleanup === undefined ? {} : { cleanup }),
+    ...(secondaryCancellation === undefined ? {} : { secondaryCancellation }),
+    ...(partial === undefined ? {} : { partial }),
+    ...(cause === undefined ? {} : { cause }),
+  };
+};

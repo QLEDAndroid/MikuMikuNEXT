@@ -1,0 +1,87 @@
+import { expect, it } from "vitest";
+
+import { createResidualUnknown } from "./residualUnknown.js";
+import { reconstructionClaimUnknowns } from "./reconstructionUnknowns.js";
+
+const ev = (digit: string) => `ev_${digit.repeat(64)}`;
+const base = {
+  severity: "high" as const,
+  domain: "function-comparison",
+  supporting_evidence_ids: [ev("a"), ev("b")],
+  contradicting_evidence_ids: [],
+  required_authority: null,
+  required_confidence: "derived" as const,
+  required_environment: null,
+  recommended_probes: [],
+};
+
+const pseudocodeUnknown = (
+  question: string,
+  comparisonId: string,
+  mutationId: string,
+) =>
+  createResidualUnknown(
+    {
+      ...base,
+      question,
+      comparison_conclusion_scope: {
+        comparison_evidence_id: comparisonId,
+        dimensions: ["pseudocode"],
+      },
+      relationships: [],
+    },
+    mutationId,
+    null,
+  );
+
+it("keeps explicit dependencies while excluding unrelated scoped unknowns", () => {
+  const comparisonId = ev("a");
+  const other = pseudocodeUnknown("Other dimension", comparisonId, ev("c"));
+  const calls = createResidualUnknown(
+    {
+      ...base,
+      question: "Call dimension",
+      comparison_conclusion_scope: {
+        comparison_evidence_id: comparisonId,
+        dimensions: ["calls"],
+      },
+      relationships: [{ type: "depends-on", unknown_id: other.unknown_id }],
+    },
+    ev("d"),
+    null,
+  );
+  const unrelated = pseudocodeUnknown(
+    "Unrelated dimension",
+    comparisonId,
+    ev("e"),
+  );
+  const selected = reconstructionClaimUnknowns(
+    new Map([
+      [calls.unknown_id, calls],
+      [other.unknown_id, other],
+      [unrelated.unknown_id, unrelated],
+    ]),
+    comparisonId,
+    [ev("b")],
+    ["calls"],
+  );
+  expect(selected.map(({ unknown_id }) => unknown_id)).toEqual([
+    calls.unknown_id,
+    other.unknown_id,
+  ]);
+});
+
+it("aggregates constituent unknowns without importing another comparison's scope", () => {
+  const own = pseudocodeUnknown("Unresolved pseudocode", ev("a"), ev("c"));
+  const foreign = pseudocodeUnknown("Unresolved pseudocode", ev("b"), ev("c"));
+  const heads = new Map([
+    [own.unknown_id, own],
+    [foreign.unknown_id, foreign],
+  ]);
+  expect(
+    reconstructionClaimUnknowns(heads, ev("a"), [ev("b")], ["overall"]),
+  ).toEqual([own]);
+  expect(
+    reconstructionClaimUnknowns(heads, ev("a"), [ev("b")], ["assembly"]),
+  ).toEqual([]);
+});

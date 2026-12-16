@@ -1,0 +1,78 @@
+# Runs at commit time (uv run pre-commit install) and over the whole tree
+# from tools/quality.py. Revisions are bumped with `uv run pre-commit autoupdate`.
+default_stages: [pre-commit]
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+exclude: ^(docs-site/|.*/tests/fixtures/)
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.2.66
+    hooks:
+      - id: rumdl
+        files: \.md$
+        exclude: ^(tools/tests/fixtures/|CODE_OF_CONDUCT\.md$)
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+  - repo: https://github.com/lyz-code/yamlfix
+    rev: 1.19.1
+    hooks:
+      - id: yamlfix
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-json
+      - id: pretty-format-json
+        args: [--autofix, --no-sort-keys, --no-ensure-ascii]
+  - repo: local
+    hooks:
+      - id: validate-file-refs
+        name: validate file references
+        entry: uv run tools/validate_file_refs.py --strict
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: validate-skills
+        name: validate skills
+        entry: uv run tools/validate_skills.py --strict
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: validate-manifests
+        name: validate bmod files
+        entry: uv run skills/core-tools/bmad/scripts/validate_manifests.py
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: validate-csvs
+        name: validate csv files
+        entry: uv run tools/validate_csvs.py --strict
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: pytest
+        name: pytest
+        # -B prevents Python from writing .pyc files.
+        entry: uv run --frozen python -B -m pytest
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: commit-msg-policy
+        name: validate commit message (Conventional Commits & no attribution)
+        entry: uv run --no-cache --no-project tools/hooks/commit_msg.py
+        language: system
+        stages: [commit-msg]
+      - id: pre-push-guards
+        name: pre-push main guard, help freshness, and docs-site checks
+        entry: uv run --no-cache --no-project tools/hooks/pre_push.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

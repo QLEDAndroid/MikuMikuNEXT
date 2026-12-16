@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+*.pdb
+.DS_Store
+Thumbs.db
+*.mp4
+*.webm
+/out/
+
+# Local legacy closed-source MMD/MME/MMM reference binaries
+/tools/legacy-mmd/

@@ -1,0 +1,89 @@
+name: Quality & Validation
+
+# Keep this workflow aligned with `tools/quality.py`.
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: ['**']
+    # `edited` covers a base-branch change (e.g. a PR retargeted from main to dev);
+    # the job condition skips title/body edits.
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+jobs:
+  python:
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    strategy:
+      # Each platform reports its own result; one failing does not cancel the other.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Cache pre-commit environments
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Lint, validate, test
+        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+
+      - name: Help freshness gate (PR)
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: |
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          uv run --frozen python tools/check_help_freshness.py --base-ref "origin/${{ github.base_ref }}"
+
+  docs-site:
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: docs-site/.nvmrc
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Prettier format check
+        run: npm run format:check
+
+      - name: Build documentation
+        # Note: docs-site/scripts/build-docs.mjs runs link validation internally before building
+        run: npm run build
+
+      - name: Validate sidebar order
+        run: npm run validate-sidebar
+
+      - name: Test docs-site
+        run: npm test

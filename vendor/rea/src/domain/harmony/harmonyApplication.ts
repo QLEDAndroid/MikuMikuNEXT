@@ -1,0 +1,252 @@
+import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
+import { z } from "zod";
+import type { AnalysisInputError } from "../analysisErrorCore.js";
+
+import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
+import { digestSchema, prefixedDigestSchema } from "../digests.js";
+import { digestCanonicalValue } from "../canonicalDigest.js";
+import { nativeRuntimeConvention } from "../nativeConvention.js";
+import {
+  projectedBridgeCandidateSchema,
+  invalidInventoryRootFormat,
+  projectedComponentSchema,
+  projectedInventoryEntries,
+  projectManagedNativeCandidates,
+  projectionCoverage,
+  projectionCoverageSchema,
+  projectionEvidenceIdSchema,
+  unavailableComponentSchema,
+  type ProjectedInventoryEntry,
+} from "../mobileApplicationGraphProjection.js";
+import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { ok, type Result } from "../result.js";
+
+const HARMONY_ROOT_FORMATS = ["hap", "hsp", "app-pack"] as const;
+
+/** Deterministic, execution-free HarmonyOS application inventory projection. */
+export const harmonyApplicationProjectionResultSchema = z.strictObject({
+  projection_id: prefixedDigestSchema("hmp"),
+  root_sha256: digestSchema,
+  root_format: z.enum(HARMONY_ROOT_FORMATS),
+  source_evidence_ids: z.array(projectionEvidenceIdSchema).min(1),
+  packaging_model: z.enum(["stage", "fa", "unknown"]),
+  components: z.strictObject({
+    manifests: z.array(projectedComponentSchema),
+    bytecode: z.array(projectedComponentSchema),
+    resources: z.array(projectedComponentSchema),
+    native_libraries: z.array(projectedComponentSchema),
+    javascript: z.array(projectedComponentSchema),
+    signing: z.array(projectedComponentSchema),
+  }),
+  unclassified_components: z.array(projectedComponentSchema),
+  unavailable_components: z.array(unavailableComponentSchema),
+  app_pack_children: z.array(
+    z.union([projectedComponentSchema, unavailableComponentSchema]),
+  ),
+  runtime_families: z.array(
+    z.enum(["ark", "native", "javascript", "react-native", "flutter", "unity"]),
+  ),
+  bridge_candidates: z.array(
+    projectedBridgeCandidateSchema([
+      "managed-and-native-content",
+      "napi-library-convention",
+    ] as const),
+  ),
+  bridge_candidate_coverage: bridgeCandidateCoverageSchema,
+  coverage: projectionCoverageSchema,
+  limitations: z.array(z.string()),
+});
+
+export type HarmonyApplicationProjectionResult = z.infer<
+  typeof harmonyApplicationProjectionResultSchema
+>;
+type Component = z.infer<typeof projectedComponentSchema>;
+
+const PKG_CONTEXT_NOT_READ =
+  "pkgContextInfo.json is inventoried but not read, so bridge_candidates are not narrowed by its isSO declarations; narrowing requires parsed file content that this projection does not receive.";
+
+/** Project exact HarmonyOS package paths and hashes without decoding or executing target code. */
+export const projectHarmonyInventory = (
+  source: ParsedInventorySet,
+): Result<HarmonyApplicationProjectionResult, AnalysisInputError> => {
+  const { evidence, inventory } = source;
+  const format = inventory.manifest.root_format;
+  const rootFormat = HARMONY_ROOT_FORMATS.find(
+    (candidate) => candidate === format,
+  );
+  if (rootFormat === undefined)
+    return invalidInventoryRootFormat(
+      "project_harmony_application_graph",
+      `HarmonyOS application projection requires HAP, HSP, or App Pack inventory Evidence (got ${format})`,
+    );
+  const { entries, fileComponents, unresolved } =
+    projectedInventoryEntries(inventory);
+  const { manifests, packagingModel, unavailable, children, hasPkgContext } =
+    classifyMetadata(entries, rootFormat === "app-pack");
+  const { components: classified, runtime_families } = classify(
+    fileComponents,
+    manifests,
+  );
+  const classifiedFiles = new Set([
+    ...Object.values(classified).flat(),
+    ...children,
+  ]);
+  const bridgeProjection = projectManagedNativeCandidates(
+    classified.bytecode,
+    classified.native_libraries,
+    napiBasis,
+  );
+  const { coverage, sourceLimitations, bridgeLimitations } = projectionCoverage(
+    inventory,
+    bridgeProjection.coverage,
+    unavailable.length,
+  );
+  const limitations = [
+    ...unresolved,
+    ...inventory.limitations,
+    ...sourceLimitations,
+    ...(unavailable.length > 0
+      ? [
+          "Some inventoried files or slices have no authenticated content identity. Their paths and limitations are retained in unavailable_components; component and runtime absence is unknown.",
+        ]
+      : []),
+    "Manifest, module, resource, and signing semantics require a dedicated HarmonyOS provider; this projection reports exact inventory paths and hashes only.",
+    "The packaging model is a path-presence heuristic: root module.json indicates Stage and root config.json indicates FA. Both declarations can coexist in unusual layouts.",
+    "Runtime families are inferred from inventory formats and paths; filename suffixes do not establish valid Ark bytecode.",
+    "The signing component lists META-INF certificate-entry suffixes only; signatures applied by the packaging tool live in the ZIP signing block rather than archive entries, so an empty signing list does not mean the package is unsigned.",
+    "Bridge candidates are path-based hypotheses, not decoded N-API declarations or observed runtime calls.",
+    ...(hasPkgContext ? [PKG_CONTEXT_NOT_READ] : []),
+    ...(rootFormat === "app-pack"
+      ? [
+          "App Pack child packages are listed by inventory path only; their contents are not recursively inventoried by this projection.",
+          "The app-pack root classification is a verified-ZIP-magic plus .app suffix rule; the projection does not require pack.info or child packages before reporting the root format.",
+        ]
+      : []),
+    "HarmonyOS .har shared libraries are not identified by this projection; the .har suffix also names HTTP Archive JSON, so that classification requires verified ZIP bytes.",
+    ...bridgeLimitations,
+  ];
+  const withoutId = {
+    root_sha256: inventory.manifest.root_sha256,
+    root_format: rootFormat,
+    source_evidence_ids: evidence
+      .map(({ evidence_id: id }) => id)
+      .sort(compareUnicodeCodePoints),
+    packaging_model: packagingModel,
+    components: classified,
+    unclassified_components: fileComponents.filter(
+      (component) => !classifiedFiles.has(component),
+    ),
+    unavailable_components: unavailable,
+    app_pack_children: children,
+    runtime_families,
+    bridge_candidates: bridgeProjection.candidates,
+    bridge_candidate_coverage: bridgeProjection.coverage,
+    coverage,
+    limitations,
+  };
+  return ok(
+    harmonyApplicationProjectionResultSchema.parse({
+      ...withoutId,
+      projection_id: `hmp_${digestCanonicalValue(withoutId, "HarmonyOS application projection")}`,
+    }),
+  );
+};
+
+/**
+ * Recognize exact ZIP root manifest names. The path hint survives an
+ * unavailable content identity.
+ */
+const classifyMetadata = (
+  entries: readonly ProjectedInventoryEntry[],
+  appPack: boolean,
+) => {
+  const manifests: Component[] = [];
+  const unavailable: HarmonyApplicationProjectionResult["unavailable_components"] =
+    [];
+  const children: HarmonyApplicationProjectionResult["app_pack_children"] = [];
+  let packagingModel: HarmonyApplicationProjectionResult["packaging_model"] =
+    "unknown";
+  let hasPkgContext = false;
+  for (const {
+    kind,
+    path,
+    sourcePath,
+    component,
+    unavailable: missing,
+  } of entries) {
+    if (kind !== "file" && kind !== "slice") continue;
+    if (missing !== undefined) unavailable.push(missing);
+    const child = component ?? missing;
+    if (appPack && child !== undefined && /\.(?:hap|hsp)$/iu.test(path))
+      children.push(child);
+    hasPkgContext ||= /(?:^|\/)pkgContextInfo\.json$/iu.test(path);
+    if ((sourcePath ?? path) !== path) continue;
+    if (
+      path !== "module.json" &&
+      path !== "config.json" &&
+      path !== "pack.info"
+    )
+      continue;
+    if (component !== undefined) manifests.push(component);
+    if (path === "module.json") packagingModel = "stage";
+    else if (path === "config.json" && packagingModel === "unknown")
+      packagingModel = "fa";
+  }
+  return { manifests, packagingModel, unavailable, children, hasPkgContext };
+};
+
+const HARMONY_BYTECODE_RE = /\.(?:abc|pa)$/iu;
+const HARMONY_NATIVE_LIB_RE = /(?:^|\/)libs\/[^/]+\/[^/]+\.so$/iu;
+const HARMONY_JS_RE = /\.(?:m?js|cjs)$/iu;
+const HARMONY_SIGNING_RE =
+  /^META-INF\/[^/]+\.(?:p7b|sig|cer|crt|pem|provision|rsa|dsa|ec)$/iu;
+const HARMONY_RESOURCES_INDEX_RE = /(?:^|\/)resources\.index$/iu;
+const HARMONY_RESOURCES_DIR_RE =
+  /^(?:resources\/|assets\/[^/]+\/resources\/)/iu;
+
+const classify = (all: readonly Component[], manifests: Component[]) => {
+  const bytecode: Component[] = [];
+  const resources: Component[] = [];
+  const native_libraries: Component[] = [];
+  const javascript: Component[] = [];
+  const signing: Component[] = [];
+  const families = new Set<
+    HarmonyApplicationProjectionResult["runtime_families"][number]
+  >();
+  for (const component of all) {
+    const { path, format } = component;
+    if (HARMONY_BYTECODE_RE.test(path)) bytecode.push(component);
+    if (isResourcePath(path)) resources.push(component);
+    if (format === "elf" || HARMONY_NATIVE_LIB_RE.test(path))
+      native_libraries.push(component);
+    if (format === "javascript-bundle" || HARMONY_JS_RE.test(path))
+      javascript.push(component);
+    if (HARMONY_SIGNING_RE.test(path)) signing.push(component);
+    if (format === "elf") families.add("native");
+    const convention = nativeRuntimeConvention(path);
+    if (convention !== null) families.add(convention);
+  }
+  if (bytecode.length > 0) families.add("ark");
+  if (javascript.length > 0) families.add("javascript");
+  return {
+    components: {
+      manifests,
+      bytecode,
+      resources,
+      native_libraries,
+      javascript,
+      signing,
+    },
+    runtime_families: [...families].sort(compareUnicodeCodePoints),
+  };
+};
+
+const isResourcePath = (path: string): boolean =>
+  HARMONY_RESOURCES_INDEX_RE.test(path) || HARMONY_RESOURCES_DIR_RE.test(path);
+
+const napiBasis = (
+  path: string,
+): HarmonyApplicationProjectionResult["bridge_candidates"][number]["basis"] =>
+  /(?:^|\/)libs\/[^/]+\/lib[^/]+\.so$/iu.test(path)
+    ? "napi-library-convention"
+    : "managed-and-native-content";

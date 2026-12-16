@@ -1,0 +1,57 @@
+name: Windows CI & Milestone Gate
+
+on:
+  push:
+    branches: [main, "milestone/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: "Build downloadable Windows release .exe artifact"
+        required: false
+        default: true
+        type: boolean
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  gate-windows:
+    name: Check, Lint, Test & Build (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (rustfmt + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy lint (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace
+
+      - name: Build Windows release binaries
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        run: cargo build --release -p mikumikunext -p mmn-cli
+
+      - name: Upload Windows binaries artifact
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MikuMikuNEXT-windows-x64
+          path: |
+            target/release/mikumikunext.exe
+            target/release/mmn.exe
+          retention-days: 7

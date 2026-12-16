@@ -1,0 +1,179 @@
+float EnvironmentMip(int miplevel, float smoothness)
+{
+	return lerp(miplevel, 0, smoothness * smoothness);
+}
+
+float3 EnvironmentReflect(float3 normal, float3 view)
+{
+	return reflect(-view, normal);
+}
+
+float3 FresnelSchlickGlass(float3 N, float3 V, float smoothness, float3 specular)
+{
+	return lerp(specular, 1.0, pow5(1 - saturate(dot(N, V))) / (40 - 39 * smoothness));
+}
+
+float FresnelSchlickClearCoat(float nv, float smoothness, float specular)
+{
+	return specular + (max(smoothness, specular) - specular) * pow5(1 - nv);
+}
+
+float3 EnvironmentSpecularCloth(float nv, float smoothness, float3 specular)
+{
+	const float4 c0 = float4(0.24,  0.93, 0.01, 0.20);
+	const float4 c1 = float4(2.00, -1.30, 0.40, 0.03);
+
+	float s = 1.0 - nv;
+	float e = s - c0.y;
+	float g = c0.x * exp2(-(e * e) / (2.0 * c0.z)) + s * c0.w;
+	float n = (1.0 - smoothness) * c1.x + c1.y;
+	float r = max(1.0 - n * n, c1.z) * g;
+
+	return specular * r + r * c1.w;
+}
+
+float3 EnvironmentSpecularLUT(sampler lut, float nv, float smoothness, float3 specular)
+{
+	float2 brdf = tex2Dlod(lut, float4(nv, smoothness, 0, 0)).rg;
+	float Eo = saturate(brdf.r + brdf.g);
+	float3 energyCompensation = 1.0f + specular * ((1.0f - Eo) / max(Eo, 0.05f));
+	return (specular * brdf.r + brdf.g) * energyCompensation;	
+}
+
+float3 EnvironmentSpecularUnreal4(float nv, float smoothness, float3 specular)
+{
+	float4 c0 = float4(-1, -0.0275, -0.572, 0.022);
+	float4 c1 = float4(1, 0.0425, 1.04, -0.04);
+	float4 r = (1.0 - smoothness) * c0 + c1;
+	float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+	float2 AB = float2(-1.04, 1.04) * a004 + r.zw;
+	float Eo = saturate(AB.x + AB.y);
+	// Kulla-Conty energy compensation: clamp Eo denominator more conservatively (0.15
+	// vs original 0.05) and fade out compensation as NdotV→0 to prevent the ~19x
+	// specular spike on silhouette edges that caused the white halo artifact.
+	float edgeFade = saturate(nv / 0.1f);
+	float3 energyCompensation = 1.0f + specular * ((1.0f - Eo) / max(Eo, 0.15f)) * edgeFade;
+	return (specular * AB.x + AB.y) * energyCompensation;
+}
+
+float EnvironmentSpecularUnreal4(float nv, float smoothness)
+{
+	const float2 c0 = float2(-1, -0.0275);
+	const float2 c1 = float2(1, 0.0425);
+	float2 r = (1.0 - smoothness) * c0 + c1;
+	return min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+}
+
+float ComputeSpecularOcclusion(float nv, float ao, float smoothness)
+{
+	return saturate(pow(max(nv + ao, 1e-5f), smoothness) - 1.0f + ao);
+}
+
+// Fast polynomial arc-cosine approximations (Jimenez et al. 2016 / Filament)
+float acosFast(float x)
+{
+	float negate = float(x < 0.0f);
+	x = abs(x);
+	float ret = -0.0187293f;
+	ret = ret * x + 0.0742610f;
+	ret = ret * x - 0.2121144f;
+	ret = ret * x + 1.5707288f;
+	ret = ret * sqrt(max(1.0f - x, 0.0f));
+	ret = ret - 2.0f * negate * ret;
+	return negate * 3.14159265358979f + ret;
+}
+
+float acosFastPositive(float x)
+{
+	float p = -0.0187293f;
+	p = p * x + 0.0742610f;
+	p = p * x - 0.2121144f;
+	p = p * x + 1.5707288f;
+	return p * sqrt(max(1.0f - x, 0.0f));
+}
+
+// Oat and Sander 2007 / Jimenez et al. 2016, "Ambient Aperture Lighting"
+// Evaluates analytical intersection of two spherical cone caps without 3D integration
+float SphericalCapsIntersection(float cosCap1, float cosCap2, float cosDistance)
+{
+	float r1 = acosFastPositive(cosCap1);
+	float r2 = acosFastPositive(cosCap2);
+	float d  = acosFast(cosDistance);
+
+	if (min(r1, r2) <= max(r1, r2) - d)
+		return 1.0f - max(cosCap1, cosCap2);
+	else if (r1 + r2 <= d)
+		return 0.0f;
+
+	float delta = abs(r1 - r2);
+	float x = 1.0f - saturate((d - delta) / max(r1 + r2 - delta, 1e-4f));
+	float area = (x * x) * (-2.0f * x + 3.0f);
+	return area * (1.0f - max(cosCap1, cosCap2));
+}
+
+float ComputeDirectionalSpecularOcclusion(float3 R, float3 bentNormal, float ao, float roughness)
+{
+	// Specular Cone-AO (Oat & Sander 2007, Jimenez et al. 2016 / Google Filament)
+	// Intersects the roughness reflection cone against the unoccluded visibility cone
+	float cosAv = sqrt(saturate(1.0f - ao));
+	float cosAs = exp2(-3.321928f * (roughness * roughness));
+	float cosB  = dot(bentNormal, R);
+
+	float coneAO = SphericalCapsIntersection(cosAv, cosAs, cosB) / max(1.0f - cosAs, 1e-4f);
+	return lerp(1.0f, saturate(coneAO), smoothstep(0.01f, 0.09f, roughness));
+}
+
+float4 EncodeYcbcr(float4 screenPosition, float3 color1, float3 color2)
+{
+	bool pattern = (fmod(screenPosition.x, 2.0) == fmod(screenPosition.y, 2.0));
+
+	color1 = EncodeYcbcr(color1);
+	color2 = EncodeYcbcr(color2);
+
+	float4 result = 0.0f;
+	result.r = color1.r;
+	result.g = (pattern) ? color1.g: color1.b;
+	result.b = color2.r;
+	result.a = (pattern) ? color2.g: color2.b;
+	return result;  
+}
+
+float EdgeFilter(float2 center, float2 a0, float2 a1, float2 a2, float2 a3)
+{
+	const float THRESH = 30./255.;
+	// Adapt threshold to local luminance so HDR specular highlights don't collapse all weights to zero
+	float dynamicThresh = max(THRESH, center.x * 0.25f);
+	float4 lum = float4(a0.x, a1.x, a2.x, a3.x);
+	float4 w = saturate(1.0f - abs(lum - center.x) / dynamicThresh);
+	float W = w.x + w.y + w.z + w.w;
+	// When variance exceeds threshold across all neighbors, fall back to symmetric box average
+	// rather than a single biased neighbor (which causes checkerboard flickering under camera movement)
+	[flatten]
+	if (W < 1e-4f)
+	{
+		w = 0.25f;
+		W = 1.0f;
+	}
+	return (w.x * a0.y + w.y * a1.y + w.z * a2.y + w.w * a3.y) / W;
+}
+
+void DecodeYcbcr(sampler source, float2 coord, float4 screenPosition, float2 offset, out float3 color1, out float3 color2)
+{
+	float4 packed = tex2Dlod(source, float4(coord, 0, 0));
+
+	float4 env2 = tex2Dlod(source, float4(coord + float2(offset.x, 0.0), 0, 0));
+	float4 env3 = tex2Dlod(source, float4(coord - float2(offset.x, 0.0), 0, 0));
+	float4 env4 = tex2Dlod(source, float4(coord + float2(0.0, offset.y), 0, 0));
+	float4 env5 = tex2Dlod(source, float4(coord - float2(0.0, offset.y), 0, 0));
+
+	env2.rg = EdgeFilter(packed.rg, env2.rg, env3.rg, env4.rg, env5.rg);
+	env2.ba = EdgeFilter(packed.ba, env2.ba, env3.ba, env4.ba, env5.ba);
+
+	bool pattern = (fmod(screenPosition.x, 2.0) == fmod(screenPosition.y, 2.0));
+
+	color1 = (pattern) ? float3(packed.rg, env2.g) : float3(packed.r, env2.g, packed.g);
+	color2 = (pattern) ? float3(packed.ba, env2.a) : float3(packed.b, env2.a, packed.a);
+
+	color1 = DecodeYcbcr(color1);
+	color2 = DecodeYcbcr(color2);
+}

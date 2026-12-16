@@ -1,0 +1,93 @@
+struct ScatteringParams
+{
+	float sunSize;
+	float sunRadiance;
+
+	float mieG;
+	float mieHeight;
+
+	float rayleighHeight;
+
+	float3 waveLambda;
+	float3 waveLambdaMie;
+	float3 waveLambdaRayleigh;
+
+	float earthRadius;
+	float earthAtmTopRadius;
+	float3 earthCenter;
+
+	float cloud;
+	float cloudTop;
+	float cloudBottom;
+	float3 clouddir;
+	float3 cloudLambda;
+};
+
+float2 ComputeRaySphereIntersection(float3 position, float3 dir, float3 center, float radius)
+{
+	float3 origin = position - center;
+	float B = dot(origin, dir);
+	float C = dot(origin, origin) - radius * radius;
+	float D = B * B - C;
+
+	float2 minimaxIntersections;
+	if (D < 0.0)
+	{
+		minimaxIntersections = float2(-1.0, -1.0);
+	}
+	else
+	{
+		D = sqrt(D);
+		minimaxIntersections = float2(-B - D, -B + D);
+	}
+
+	return minimaxIntersections;
+}
+
+float ComputeOpticalMass(float cosAngle)
+{
+	float cosAngleRadians = degrees(acos(cosAngle));
+	return 1.0 / (cosAngle + 0.15 * pow(abs(93.885 - cosAngleRadians), -1.253));
+}
+
+float3 ComputeScatteringFunctions(float3 inscatteringMie, float3 inscatteringRayleigh, float3 V, float3 L, float g)
+{
+	float sunTheta = dot(V, L);
+
+	float3 betaMie1 = inscatteringMie * ComputePhaseMie(sunTheta, g);
+	float3 betaRayleigh = inscatteringRayleigh * ComputePhaseRayleigh(sunTheta);
+
+	float3 betaTotal = (betaMie1 + betaRayleigh);
+	return betaTotal / (inscatteringMie + inscatteringRayleigh);
+}
+
+float ComputeSunIntensity(float EE, float zenithAngleCos)
+{
+	float steepness = 1.5;
+	float cutoffAngle = PI / 1.95;
+	return EE * saturate(1.0f - exp(-((cutoffAngle - acos(zenithAngleCos)) / steepness)));
+}
+
+float4 ComputeSkyScattering(ScatteringParams setting, float3 V, float3 L)
+{
+	float3 up = float3(0, 1, 0);
+	float3 sunDirection = normalize(-L);
+
+	float zenithAngle = saturate(dot(V, up));
+	float zenithAngleCos = dot(sunDirection, up);
+	float zenithAngleMass = ComputeOpticalMass(zenithAngle);
+
+	float3 inscatteringMie = setting.waveLambdaMie;
+	float3 inscatteringRayleigh = setting.waveLambdaRayleigh;
+
+	float3 inscattering = ComputeScatteringFunctions(inscatteringMie, inscatteringRayleigh, V, sunDirection, setting.mieG);
+	inscattering *= ComputeSunIntensity(setting.sunRadiance, zenithAngleCos);
+
+	float3 opticalMie = inscatteringMie * setting.mieHeight * zenithAngleMass;
+	float3 opticalRayleigh = inscatteringRayleigh * setting.rayleighHeight * zenithAngleMass;
+	float3 extinction = exp(-(opticalMie + opticalRayleigh));
+
+	float3 Lin = inscattering * (1.0 - extinction);
+
+	return float4(Lin, 1);
+}

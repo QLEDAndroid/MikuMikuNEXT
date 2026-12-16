@@ -1,0 +1,133 @@
+name: Bug Report
+description: File a bug report to help us improve BMad Method
+title: '[BUG] '
+labels: [type:bug, status:needs-triage]
+assignees: []
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing a bug report! Please fill out the details below so we can reproduce and fix the issue quickly.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Module or Area
+      description: Select the closest BMad module or area (used to auto-tag this issue)
+      options:
+        - Core Tools & BMad Agent (area:core)
+        - Planning - Mary, John, Winston (area:planning)
+        - UX & Design - Sally (area:ux)
+        - Tickets & Specs - Sofia (area:tickets)
+        - Build, Review & QA - Amelia (area:build)
+        - Toolsmith - Smithy (area:toolsmith)
+        - Evals & Benchmarks (area:evals)
+        - Installer & CLI (area:installer)
+        - AI Coding Tool Compatibility (area:ide-tool)
+        - V6 to V7 Migration (area:migration)
+        - Founder - Nadia (area:founder)
+        - Creative - Clio (area:creative)
+        - Not sure / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear and concise description of what the bug is
+      placeholder: e.g., When I run bmad-build, it halts on step 3
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Step-by-step instructions to reproduce the behavior
+      placeholder: |
+        1. Install BMad with 'npx bmad-method install' and run 'bmad setup'
+        2. Select option X
+        3. Run workflow Y
+        4. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen
+      placeholder: The workflow should complete successfully
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened
+      placeholder: The workflow crashed with error "..."
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: BMad Version
+      description: Ask your agent for `bmad status`. On 6.12, run `npx bmad-method
+        --version`.
+      placeholder: e.g., 7.2.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ide
+    attributes:
+      label: Which AI coding tool are you using?
+      options:
+        - Claude Code
+        - Codex
+        - Cursor
+        - Gemini CLI
+        - Antigravity
+        - Windsurf
+        - Copilot CLI / GitHub Copilot
+        - OpenCode
+        - Kilo Code
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System
+      options: [macOS, Windows, Linux, Other]
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Copy and paste any relevant log output. This will be automatically
+        formatted into code, so no backticks needed.
+      render: shell
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag and drop screenshots here to help explain your problem
+
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Confirm
+      options:
+        - label: I have searched existing issues and help-requests on Discord
+          required: true
+        - label: I am using the latest version
+          required: false

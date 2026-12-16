@@ -1,0 +1,31 @@
+// Alias of main_ex_alpha.fx, kept as a separate entry point for existing MME
+// project files. The upstream variants diverged only by the matcap layer and
+// per-file alphaThreshold; both were unified in v1.15 (matcap removed, cutout = 0.5).
+#define ALPHA_MAP_FROM 3
+#define ALPHA_MAP_UV_FLIP 0
+#define ALPHA_MAP_SWIZZLE 3
+#define ALPHA_MAP_FILE "alpha.png"
+
+const float alpha = 1.0;
+const float alphaThreshold = 0.5;
+const float alphaMapLoopNum = 1.0;
+
+// unused by this pass, kept for configuration compatibility
+#define NORMAL_MAP_FROM 0
+#define NORMAL_MAP_TYPE 0
+#define NORMAL_MAP_UV_FLIP 0
+#define NORMAL_MAP_FILE "normal.png"
+
+const float normalMapScale = 1.0;
+const float normalMapLoopNum = 1.0;
+
+// unused by this pass, kept for configuration compatibility
+#define NORMAL_SUB_MAP_FROM 0
+#define NORMAL_SUB_MAP_TYPE 0
+#define NORMAL_SUB_MAP_UV_FLIP 0
+#define NORMAL_SUB_MAP_FILE "normal.png"
+
+const float normalSubMapScale = 1.0;
+const float normalSubMapLoopNum = 1.0;
+
+#include "main.fxsub"

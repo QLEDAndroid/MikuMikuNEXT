@@ -1,0 +1,67 @@
+/**
+ * Ray-MMD ReForge: Screen-Space Reflections (SSR) Roughness Filter
+ *
+ * Module: SSR_Filter.fxsub
+ * Clean Room Implementation of Multi-Scale Roughness Pyramid Filtering.
+ * Pre-filters reflection radiance across mip levels to simulate specular cone spreading.
+ */
+
+#ifndef RAY_MMD_SSR_FILTER_FXSUB
+#define RAY_MMD_SSR_FILTER_FXSUB
+
+#include "shader/SSR/SSR_Common.fxsub"
+#include "shader/Core/BilateralCommon.fxsub"
+
+/**
+ * 5-Tap Separable Gaussian Filter for specular lobe footprint simulation.
+ *
+ * @param coord Normalized texture coordinate.
+ * @param source Source texture sampler.
+ * @param offset Directional texel step offset.
+ * @return Filtered reflection radiance.
+ */
+float4 SSR_FilterBlurPS(in float2 coord : TEXCOORD0, uniform sampler source, uniform float2 offset) : COLOR
+{
+	static const float kWeightCenter = 0.2023600f;
+	static const float kWeightInner  = 0.3030530f;
+	static const float kWeightOuter  = 0.0957660f;
+	static const float kOffsetInner  = 1.4091991f;
+	static const float kOffsetOuter  = 3.2979345f;
+
+	float zCenter = tex2Dlod(Gbuffer8Map, float4(coord, 0.0f, 0.0f)).r;
+	if (zCenter <= 1e-4f)
+		return tex2Dlod(source, float4(coord, 0.0f, 0.0f));
+
+	float3 nCenter = DecodeGBufferNormal(tex2Dlod(Gbuffer6Map, float4(coord, 0.0f, 0.0f)));
+	float zTolerance = max(zCenter * 0.08f, 0.25f);
+
+	float4 colorCenter = tex2Dlod(source, float4(coord, 0.0f, 0.0f));
+	float totalWeight = kWeightCenter;
+	float4 blurred = colorCenter * kWeightCenter;
+
+	// Geometry-aware 5-tap accumulation (inner pair, then outer pair)
+	[unroll]
+	for (int tap = 0; tap < 4; ++tap)
+	{
+		float tapOffset = (tap < 2) ? kOffsetInner : kOffsetOuter;
+		float tapWeight = (tap < 2) ? kWeightInner : kWeightOuter;
+		float2 sign2 = (tap == 0 || tap == 2) ? float2(1.0f, 1.0f) : float2(-1.0f, -1.0f);
+
+		float2 uvTap = coord + offset * tapOffset * sign2;
+
+		float zTap = tex2Dlod(Gbuffer8Map, float4(uvTap, 0.0f, 0.0f)).r;
+		float3 nTap = DecodeGBufferNormal(tex2Dlod(Gbuffer6Map, float4(uvTap, 0.0f, 0.0f)));
+
+		float4 tapColor = tex2Dlod(source, float4(uvTap, 0.0f, 0.0f));
+		// Miss pixels (alpha=0) must not bleed zero into the blur and create a seam.
+		// Multiplying by the hit predicate keeps this compatible with [unroll] in SM2.
+		float tapHit = (tapColor.a >= 1e-4f) ? 1.0f : 0.0f;
+		float wTap = tapWeight * BilateralDepthWeight(zTap, zCenter, zTolerance) * BilateralNormalWeight(nTap, nCenter) * tapHit;
+		blurred += tapColor * wTap;
+		totalWeight += wTap;
+	}
+
+	return blurred / max(totalWeight, 1e-4f);
+}
+
+#endif // RAY_MMD_SSR_FILTER_FXSUB

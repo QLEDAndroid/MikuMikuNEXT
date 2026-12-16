@@ -1,0 +1,10 @@
+# Codex CLI project configuration for MikuMikuNEXT
+model_reasoning_effort = "medium"
+approval_policy = "on-request"
+
+[mcp_servers.mikumikunext]
+command = "cargo"
+args = ["run", "-q", "-p", "mmn-cli", "--", "mcp", "--transport", "stdio"]
+
+# Note: Global `agx` (Gemini Web MCP Subagent) is already configured in your user config.
+# Agents follow AGENTS.md & .agents/skills/token-saver-agx/SKILL.md to offload heavy reasoning to `agx`.

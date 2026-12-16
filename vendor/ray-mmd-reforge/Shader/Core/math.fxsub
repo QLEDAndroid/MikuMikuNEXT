@@ -1,0 +1,493 @@
+#define InvLog2 3.32192809489f
+
+#define InvPIE 0.318309886142f
+#define InvPIE8 0.039788735767f
+#define InvPIE4 0.079577471535f
+
+#define PI 3.1415926535f
+#define PI_2 (3.1415926535f * 2.0)
+#define HALF_PI (3.1415926535f * 0.5f)
+
+#define ALN2I 1.442695022
+
+#define EPSILON 1e-5f
+
+#define MIDPOINT_8_BIT (127.0f / 255.0f)
+
+float  pow2(float x)  { return x * x; }
+float2 pow2(float2 x) { return x * x; }
+float3 pow2(float3 x) { return x * x; }
+float4 pow2(float4 x) { return x * x; }
+
+float  pow4(float x)  { float  xx = x * x; return xx * xx; }
+float2 pow4(float2 x) { float2 xx = x * x; return xx * xx; }
+float3 pow4(float3 x) { float3 xx = x * x; return xx * xx; }
+float4 pow4(float4 x) { float4 xx = x * x; return xx * xx; }
+
+float  pow5(float x)  { float  xx = x * x; return xx * xx * x; }
+float2 pow5(float2 x) { float2 xx = x * x; return xx * xx * x; }
+float3 pow5(float3 x) { float3 xx = x * x; return xx * xx * x; }
+float4 pow5(float4 x) { float4 xx = x * x; return xx * xx * x; }
+
+float sum(float2 v) { return dot(v, 1.0); }
+float sum(float3 v) { return dot(v, 1.0); }
+float sum(float4 v) { return dot(v, 1.0); }
+
+float  madd(float v , float t1 , float t2 ) { return v * t1 + t2; }
+float2 madd(float2 v, float2 t1, float2 t2) { return v * t1 + t2; }
+float3 madd(float3 v, float3 t1, float3 t2) { return v * t1 + t2; }
+float4 madd(float4 v, float4 t1, float4 t2) { return v * t1 + t2; }
+
+float length2(float2 v) { return dot(v, v); }
+float length2(float3 v) { return dot(v, v); }
+float length2(float4 v) { return dot(v, v); }
+
+float min2(float2 v) { return min(v.x, v.y); }
+float max3(float3 v) { return max(v.x, max(v.y, v.z)); }
+
+float luminance(float3 rgb)
+{
+	return dot(rgb, float3(0.299f, 0.587f, 0.114f));
+}
+
+float3 srgb2linear(float3 rgb)
+{
+	const float ALPHA = 0.055f;
+	return rgb < 0.04045f ? rgb / 12.92f : pow((max(rgb,1e-5) + ALPHA) / (1 + ALPHA), 2.4f);
+}
+
+float4 srgb2linear(float4 c)
+{
+	return float4(srgb2linear(c.rgb), c.a);
+}
+
+float3 srgb2linear_fast(float3 rgb)
+{
+	return pow(max(rgb, EPSILON), 2.2);
+}
+
+float4 srgb2linear_fast(float4 c)
+{
+	return float4(srgb2linear_fast(c.rgb), c.a);
+}
+
+float3 linear2srgb(float3 srgb)
+{
+	srgb = max(6.10352e-5, srgb);
+	return min(srgb * 12.92, pow(max(srgb, 0.00313067), 1.0/2.4) * 1.055 - 0.055);
+}
+
+float4 linear2srgb(float4 c)
+{
+	return float4(linear2srgb(c.rgb), c.a);
+}
+
+float3 rgb2hsv(float3 c)
+{
+	float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+	float4 p = lerp(float4(c.bg, K.wz), float4(c.gb, K.xy), step(c.b, c.g));
+	float4 q = lerp(float4(p.xyw, c.r), float4(c.r, p.yzx), step(p.x, c.r));
+
+	float d = q.x - min(q.w, q.y);
+	float e = 1.0e-10;
+	return float3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+
+float3 hsv2rgb(float3 c)
+{
+	float4 K = float4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+	float3 p = abs(frac(c.xxx + K.xyz) * 6.0 - K.www);
+	return c.z * lerp(K.xxx, saturate(p - K.xxx), c.y);
+}
+
+float4 EncodeRGBM(float3 color, float range = 6)
+{
+	color *= (1.0 / range);
+	float4 rgbm;
+	rgbm.a = saturate(max(max(color.r, color.g), max(color.b, 1e-6)));
+	rgbm.a = ceil(rgbm.a * 255.0) / 255.0;
+	rgbm.rgb = color / rgbm.a;
+	return rgbm;
+}
+
+float3 DecodeRGBM(float4 rgbm, float range = 6)
+{
+	return rgbm.rgb * rgbm.a * range;
+}
+
+float4 EncodeRGBT(float3 rgb, float range = 1024)
+{
+	float limits = 0;
+	limits = max(max(rgb.r, rgb.g), max(rgb.b, 1e-6f));
+	limits = min(limits, range);
+
+	float4 encode;
+	encode[3] = (range + 1) / range *  limits / (1 + limits);
+	encode[3] = ceil(encode[3] * 255.0) / 255.0;
+
+	float rcp = 1.0 / (encode[3] / (1.0 + 1.0 / range - encode[3]));
+
+	encode[0] = rgb.r * rcp;
+	encode[1] = rgb.g * rcp;
+	encode[2] = rgb.b * rcp;
+
+	return encode;
+}
+
+float3 DecodeRGBT(float4 rgbt, float range = 1024)
+{
+	rgbt.a = rgbt.a / (1 + 1 / range - rgbt.a);
+	return rgbt.rgb * rgbt.a;
+}
+
+float2 PosToCoord(float2 position)
+{
+	return position * float2(0.5, -0.5) + float2(0.5, 0.5);
+}
+
+float4 PosToCoord(float4 position)
+{
+	return position * float4(0.5, -0.5, 0.5, -0.5) + float4(0.5, 0.5, 0.5, 0.5);
+}
+
+float2 CoordToPos(float2 coord)
+{
+	return coord * float2(2, -2) + float2(-1, 1);
+}
+
+float3x3 CreateRotate(float3 euler)
+{
+	float sj, cj, si, ci, sh, ch;
+
+	sincos(euler.x, si, ci);
+	sincos(euler.y, sj, cj);
+	sincos(euler.z, sh, ch);
+
+	float cc = ci * ch;
+	float cs = ci * sh;
+	float sc = si * ch;
+	float ss = si * sh;
+
+	float a1 = cj * ch;
+	float a2 = sj * sc - cs;
+	float a3 = sj * cc + ss;
+
+	float b1 = cj * sh;
+	float b2 = sj * ss + cc;
+	float b3 = sj * cs - sc;
+
+	float c1 = -sj;
+	float c2 = cj * si;
+	float c3 = cj * ci;
+	
+	float3x3 rotate;
+	rotate[0] = float3(a1, a2, a3);
+	rotate[1] = float3(b1, b2, b3);
+	rotate[2] = float3(c1, c2, c3);
+	
+	return rotate;
+}
+
+float2 ComputeSphereCoord(float3 normal)
+{
+#if IBL_QUALITY > 1
+	normal = clamp(normal, -1.0, 1.0);
+	float2 coord = float2((atan2(normal.x, normal.z) * InvPIE * 0.5f + 0.5f), acos(normal.y) * InvPIE);
+#else
+	normal = clamp(normal, -1.0, 1.0);
+	float2 coord = float2(1 - (atan2(normal.x, normal.z) * InvPIE * 0.5f + 0.5f), acos(normal.y) * InvPIE);
+#endif
+	return coord;
+}
+
+float3 ComputeSphereNormal(float2 coord, float phiStart = 0.0, float phiLength = PI_2, float thetaStart = 0, float thetaLength = PI)
+{
+	float3 normal;
+	normal.x =  sin(thetaStart + coord.y * thetaLength) * sin(phiStart + coord.x * phiLength);
+	normal.y =  cos(thetaStart + coord.y * thetaLength);
+	normal.z = -sin(thetaStart + coord.y * thetaLength) * cos(phiStart + coord.x * phiLength);
+	return normal;
+}
+
+float GetJitterOffset(float2 uv)
+{
+	return dot(frac(uv * 0.25), float2(1.0, 0.25));
+}
+
+float InterleavedGradientNoise(float2 pixCoord, int frameCount = 0)
+{
+	const float3 magic = float3(0.06711056f, 0.00583715f, 52.9829189f);
+	float2 frameMagicScale = float2(2.083f, 4.867f);
+	pixCoord += frameCount * frameMagicScale;
+	return frac(magic.z * frac(dot(pixCoord, magic.xy)));
+}
+
+float PseudoRandom(float2 xy)
+{
+    float2 pos = frac(xy / 128.0f) * 128.0f + float2(-64.340622f, -72.465622f);
+    return frac(dot(pos.xyx * pos.xyy, float3(20.390625f, 60.703125f, 2.4281209f)));
+}
+
+float BilateralWeight(float r, float depth, float center_d, float sigma, float sharpness)
+{
+	const float blurSigma = sigma * 0.5f;
+	const float blurFalloff = 1.0f / (2.0f * blurSigma * blurSigma);
+	float ddiff = (depth - center_d) * sharpness;
+	return exp(-r * r * blurFalloff - ddiff * ddiff);
+}
+
+float SmoothCurve(float x)
+{
+	return x * x * (3.0 - 2.0 * x);
+}
+
+float3 SmoothCurve(float3 x)
+{
+	return x * x * (3.0 - 2.0 * x);
+}
+
+float TriangleWave(float x)
+{
+	return abs(frac(x + 0.5) * 2.0 - 1.0);
+}
+
+float3 TriangleWave(float3 x)
+{
+	return abs(frac(x + 0.5) * 2.0 - 1.0);
+}
+
+float SmoothTriangleWave(float x)
+{
+	return SmoothCurve(TriangleWave(x));
+}
+
+float3 SmoothTriangleWave(float3 x)
+{
+	return SmoothCurve(TriangleWave(x));
+}
+
+float SmoothnessToRoughness(float smoothness)
+{
+	return (1.0f - smoothness) * (1.0f - smoothness);
+}
+
+float RoughnessToSmoothness(float roughness)
+{
+	return 1.0f - sqrt(roughness);
+}
+
+/**
+ * Octahedron normal vector encoding (Meyer et al. 2010 / Cigolle et al. 2014 / Knarkowicz 2014)
+ * Maps a 3D unit normal vector onto an octahedron unwrapped to a 2D square [-1, 1] or [0, 1].
+ */
+float2 OctWrap(float2 v)
+{
+	float sx = v.x >= 0.0f ? 1.0f : -1.0f;
+	float sy = v.y >= 0.0f ? 1.0f : -1.0f;
+	return (1.0f - abs(v.yx)) * float2(sx, sy);
+}
+
+float2 EncodeOctahedron(float3 n)
+{
+	n /= (abs(n.x) + abs(n.y) + abs(n.z) + 1e-6f);
+	n.xy = (n.z >= 0.0f) ? n.xy : OctWrap(n.xy);
+	return n.xy * 0.5f + 0.5f;
+}
+
+float3 DecodeOctahedron(float2 enc)
+{
+	float2 f = enc * 2.0f - 1.0f;
+	float3 n = float3(f.x, f.y, 1.0f - abs(f.x) - abs(f.y));
+	float t = saturate(-n.z);
+	float sx = (n.x >= 0.0f) ? -1.0f : 1.0f;
+	float sy = (n.y >= 0.0f) ? -1.0f : 1.0f;
+	n.xy += t * float2(sx, sy);
+	return normalize(n);
+}
+
+float2 EncodeOctahedronSigned(float3 n)
+{
+	n /= (abs(n.x) + abs(n.y) + abs(n.z) + 1e-6f);
+	n.xy = (n.z >= 0.0f) ? n.xy : OctWrap(n.xy);
+	return n.xy;
+}
+
+float3 DecodeOctahedronSigned(float2 enc)
+{
+	float3 n = float3(enc.x, enc.y, 1.0f - abs(enc.x) - abs(enc.y));
+	float t = saturate(-n.z);
+	float sx = (n.x >= 0.0f) ? -1.0f : 1.0f;
+	float sy = (n.y >= 0.0f) ? -1.0f : 1.0f;
+	n.xy += t * float2(sx, sy);
+	return normalize(n);
+}
+
+/**
+ * Geometric normal variance specular anti-aliasing (Kaplanyan et al. 2016 / Tokuyoshi 2017 / CLEAN filtering)
+ * Dynamically widens the microfacet roughness parameter based on screen-space geometric normal derivatives (ddx/ddy),
+ * eliminating subpixel specular flickering, moire, and fireflies on high-curvature surfaces, thin geometry, and normal maps.
+ *
+ * @param baseRoughness Authored material linear roughness [0.001, 1.0].
+ * @param N Normalized surface normal in screen or view space.
+ * @param maxVarianceClamp Maximum variance limit to prevent over-blurring at extreme grazing angles (default: 0.25).
+ * @return Filtered effective linear roughness for GGX/Cook-Torrance evaluation.
+ */
+inline float FilterGeometricRoughness(float baseRoughness, float3 N, float maxVarianceClamp = 0.25f)
+{
+	float3 dNdx = ddx(N);
+	float3 dNdy = ddy(N);
+	float normalVariance = (dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.5f;
+	float clampedVariance = min(normalVariance * 0.20f, maxVarianceClamp);
+	float alpha = baseRoughness * baseRoughness;
+	float effectiveAlpha = sqrt(saturate(alpha * alpha + clampedVariance));
+	return saturate(sqrt(effectiveAlpha));
+}
+
+inline float2 FilterGeometricRoughnessAniso(float2 roughness, float3 N, float maxVarianceClamp = 0.25f)
+{
+	float3 dNdx = ddx(N);
+	float3 dNdy = ddy(N);
+	float normalVariance = min((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.10f, maxVarianceClamp);
+	return sqrt(saturate(roughness * roughness + normalVariance));
+}
+
+/**
+ * Auto-Absorption Spectral SSS color computation (based on ikPolish / physical dermal absorption).
+ * Derives the multi-spectral subsurface transmission profile directly from surface albedo.
+ * Organic materials (skin, wax, marble, leaves) absorb shorter wavelengths (blue/green)
+ * much faster than longer wavelengths (red), producing natural warm dermal scattering.
+ *
+ * @param albedo Surface linear albedo color.
+ * @param customSSSColor Custom authored subsurface color from material (customDataB).
+ * @return Effective 3-channel subsurface scattering color profile.
+ */
+float3 ComputeSpectralSubsurfaceColor(float3 albedo, float3 customSSSColor)
+{
+	// Spectral absorption derived from albedo (higher absorption in blue/green channels)
+	float3 normAlbedo = saturate(albedo) / max(max3(albedo), 1e-4f);
+	float3 spectralAbsorption = saturate(1.0f - normAlbedo * normAlbedo);
+	
+	// Physically-modeled dermal transmission: base warm reddish-orange core
+	float3 dermalBase = float3(1.0f, 0.35f, 0.12f);
+	float3 autoProfile = lerp(dermalBase, saturate(1.0f - spectralAbsorption * 0.75f), saturate(luminance(albedo) * 1.2f));
+
+	// If the material has explicitly authored non-zero customDataB, blend with it
+	float hasCustom = any(customSSSColor > 1e-4f);
+	return hasCustom ? customSSSColor : autoProfile;
+}
+
+/**
+ * Cornea Refraction & Iris Parallax Mapping (based on Jimenez / Next-Gen Eye Shading).
+ * Computes Snell's law refraction through the corneal dome into the anterior chamber,
+ * offsetting the 2D iris texture to create realistic depth, limbal darkening, and caustic focus.
+ *
+ * @param uv Original texture coordinates.
+ * @param viewDir Normalized view direction (from eye to camera).
+ * @param normal Surface normal vector.
+ * @param irisDepth Anterior chamber depth scale (default ~0.04 - 0.08).
+ * @param corneaIOR Index of refraction of cornea (default 1.376).
+ * @param outCaustic Output caustic/glow factor on the iris.
+ * @param outLimbal Output limbal ring darkening multiplier.
+ * @return Refracted UV coordinates for sampling the iris texture.
+ */
+float2 ComputeCorneaIrisParallax(float2 uv, float3 viewDir, float3 normal, float irisDepth, float corneaIOR, out float outCaustic, out float outLimbal)
+{
+	// Refract view ray through the corneal dome (Air -> Cornea IOR)
+	float eta = 1.0f / max(corneaIOR, 1.0f);
+	float3 refrRay = refract(-viewDir, normal, eta);
+	if (all(refrRay == 0.0f))
+		refrRay = -viewDir;
+
+	// Parallax shift into anterior chamber
+	float2 uvOffset = (refrRay.xy / max(abs(refrRay.z), 0.25f)) * irisDepth;
+	float2 refractedUV = uv + uvOffset;
+
+	// Limbal ring darkening (dark perimeter around iris boundary)
+	float2 centeredUV = (uv - 0.5f) * 2.0f;
+	float distFromCenter = length(centeredUV);
+	outLimbal = saturate(smoothstep(0.98f, 0.70f, distFromCenter) + 0.35f);
+
+	// Iris caustic highlight (light focus on the opposite side of the pupil)
+	outCaustic = saturate(pow(saturate(dot(refrRay, normal) * 0.5f + 0.5f), 2.5f) * 1.5f);
+
+	return refractedUV;
+}
+
+/**
+ * Procedural Micro-Glitter / Sparkle Generator (Stochastic Micro-Flake Distribution).
+ * Simulates glittering flakes and crystals on metallic fabrics, cosmetics, snow, and car paint.
+ * Evaluates random micro-normal orientations per cell that flash when aligned with the half-vector H.
+ *
+ * @param worldPos Surface world position or scaled UV coordinates.
+ * @param N Surface geometric/shading normal.
+ * @param H Half-vector between light and view direction.
+ * @param flakeDensity Spatial frequency/density of flakes.
+ * @param flakeRoughness Angular scatter/spread of flake normals.
+ * @param sparkleIntensity Peak intensity multiplier.
+ * @return Scalar sparkle specular intensity.
+ */
+float ComputeMicroGlitterSparkle(float3 worldPos, float3 N, float3 H, float flakeDensity = 120.0f, float flakeRoughness = 0.55f, float sparkleIntensity = 2.5f)
+{
+	float3 cellCoord = floor(worldPos * flakeDensity);
+	// High-quality branchless 3D pseudo-random hash
+	float3 hash = frac(sin(float3(
+		dot(cellCoord, float3(12.9898f, 78.233f, 45.164f)),
+		dot(cellCoord, float3(39.346f, 11.135f, 83.156f)),
+		dot(cellCoord, float3(73.156f, 52.235f, 29.178f))
+	)) * 43758.5453f) * 2.0f - 1.0f;
+
+	// Perturb surface normal with stochastic flake orientation
+	float3 flakeNormal = normalize(N + hash * flakeRoughness);
+	float NdotH = saturate(dot(flakeNormal, H));
+
+	// Sharp microfacet specular response (flash when facing H)
+	float sparkle = pow(NdotH, 120.0f) * sparkleIntensity;
+	return sparkle;
+}
+
+float3 ColorBalance(float3 color, float4 balance)
+{
+	float3 lum = luminance(color);
+	color = lerp(color, lum, balance.a);
+	color *= float3(1 + balance.rgb);
+	return color;
+}
+
+// Fast B-Spline bicubic texture filtering using 4 bilinear texture samples
+float w0(float a) { return (1.0f / 6.0f) * (a * (a * (-a + 3.0f) - 3.0f) + 1.0f); }
+float w1(float a) { return (1.0f / 6.0f) * (a * a * (3.0f * a - 6.0f) + 4.0f); }
+float w2(float a) { return (1.0f / 6.0f) * (a * (a * (-3.0f * a + 3.0f) + 3.0f) + 1.0f); }
+float w3(float a) { return (1.0f / 6.0f) * (a * a * a); }
+
+float g0(float a) { return w0(a) + w1(a); }
+float g1(float a) { return w2(a) + w3(a); }
+
+float h0(float a) { return -1.0f + w1(a) / (w0(a) + w1(a)); }
+float h1(float a) { return  1.0f + w3(a) / (w2(a) + w3(a)); }
+
+float4 tex2D_bicubic(sampler tex, float2 uv, float2 res)
+{
+	uv = uv * res;
+
+	float2 iuv = floor(uv);
+	float2 fuv = frac(uv);
+
+	float g0x = g0(fuv.x);
+	float g1x = g1(fuv.x);
+	float h0x = h0(fuv.x);
+	float h1x = h1(fuv.x);
+	float h0y = h0(fuv.y);
+	float h1y = h1(fuv.y);
+
+	float2 p0 = float2(iuv.x + h0x, iuv.y + h0y) / res;
+	float2 p1 = float2(iuv.x + h1x, iuv.y + h0y) / res;
+	float2 p2 = float2(iuv.x + h0x, iuv.y + h1y) / res;
+	float2 p3 = float2(iuv.x + h1x, iuv.y + h1y) / res;
+
+	float4 t0 = tex2Dlod(tex, float4(p0, 0, 0));
+	float4 t1 = tex2Dlod(tex, float4(p1, 0, 0));
+	float4 t2 = tex2Dlod(tex, float4(p2, 0, 0));
+	float4 t3 = tex2Dlod(tex, float4(p3, 0, 0));
+
+	return g0(fuv.y) * ((g0x * t0) + g1x * t1) + g1(fuv.y) * (g0x * t2 + g1x * t3);
+}
