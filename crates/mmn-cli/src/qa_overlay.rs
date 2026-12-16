@@ -22,8 +22,8 @@ pub struct QaOverlayTelemetry<'a> {
     pub joint_count: usize,
     pub max_drift: f32,
     pub locked_stretch: f32,
-    pub nan_count: u32,
-    pub exploded_frames: u32,
+    pub nan_count: u64,
+    pub exploded_frames: u64,
     pub recent_frame_ms: &'a [f64],
 }
 
