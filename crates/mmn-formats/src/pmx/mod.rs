@@ -489,7 +489,7 @@ fn parse_morphs(
                 }
                 PmxMorphKind::Bone(offsets)
             }
-            3 | 4 | 5 | 6 | 7 => {
+            3..=7 => {
                 let mut offsets = Vec::with_capacity(offset_count);
                 for _ in 0..offset_count {
                     offsets.push(PmxUvMorphOffset {
