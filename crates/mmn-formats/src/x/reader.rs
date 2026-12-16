@@ -14,6 +14,9 @@ use super::types::{XFrame, XMaterial, XMesh, XModel, XSkin, XSkinHeader, XSkinWe
 /// Maximum nested `Frame` / block depth accepted before failing cleanly.
 const MAX_NESTING: usize = 64;
 
+/// Parsed normal vectors plus their per-face indices.
+type MeshNormals = (Vec<[f32; 3]>, Vec<[u32; 3]>);
+
 #[derive(Debug, Clone)]
 enum Token<'a> {
     Ident(&'a str),
@@ -487,10 +490,7 @@ fn parse_mesh_body(
     Ok(mesh)
 }
 
-fn parse_normals(
-    scanner: &mut Scanner<'_>,
-    limits: &Limits,
-) -> FormatResult<(Vec<[f32; 3]>, Vec<[u32; 3]>)> {
+fn parse_normals(scanner: &mut Scanner<'_>, limits: &Limits) -> FormatResult<MeshNormals> {
     scanner.expect_open()?;
     let count = scanner.next_count(limits.max_vertices, "x normals", 12)?;
     let mut normals = Vec::with_capacity(count);
@@ -567,9 +567,10 @@ fn parse_material_list(
                 if let Some(material) = materials.last_mut() {
                     material.texture = Some(name);
                 } else {
-                    let mut material = XMaterial::default();
-                    material.texture = Some(name);
-                    materials.push(material);
+                    materials.push(XMaterial {
+                        texture: Some(name),
+                        ..XMaterial::default()
+                    });
                 }
             }
             Token::Ident(_) => skip_entry(scanner, 1)?,

@@ -3,6 +3,9 @@
 mod reader;
 mod types;
 
+pub use reader::parse;
+pub use types::{XFrame, XMaterial, XMesh, XModel, XSkin, XSkinHeader, XSkinWeights};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -15,6 +18,3 @@ mod tests {
         assert_eq!(model.frames[0].children.len(), 1);
     }
 }
-
-pub use reader::parse;
-pub use types::{XFrame, XMaterial, XMesh, XModel, XSkin, XSkinHeader, XSkinWeights};
