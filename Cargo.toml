@@ -16,7 +16,6 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-authors = ["MikuMikuNEXT Contributors"]
 
 [workspace.dependencies]
 glam = { version = "0.29", features = ["serde"] }
@@ -35,5 +34,4 @@ mmn-formats = { path = "crates/mmn-formats" }
 mmn-physics = { path = "crates/mmn-physics" }
 mmn-render = { path = "crates/mmn-render" }
 mmn-ui = { path = "crates/mmn-ui" }
-mmn-export = { path = "crates/mmn-export" }
 mmn-mcp = { path = "crates/mmn-mcp" }

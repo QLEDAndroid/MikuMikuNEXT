@@ -6,5 +6,4 @@ license.workspace = true
 
 [dependencies]
 mmn-core.workspace = true
-mmn-render.workspace = true
 serde.workspace = true

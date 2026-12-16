@@ -5,6 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-mmn-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true
