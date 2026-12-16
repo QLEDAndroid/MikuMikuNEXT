@@ -220,3 +220,122 @@ fn truncation_is_reported_as_eof() {
         Err(FormatError::UnexpectedEof(_))
     ));
 }
+
+#[test]
+fn parses_and_writes_constraints() {
+    let mut out = Vec::new();
+    push_header(&mut out);
+    push_u32(&mut out, 0); // vertices
+    push_u32(&mut out, 0); // faces
+    push_u32(&mut out, 0); // materials
+    push_u16(&mut out, 0); // bones
+    push_u16(&mut out, 0); // iks
+    push_u16(&mut out, 0); // morphs
+    push_u8(&mut out, 0); // morph frames
+    push_u8(&mut out, 0); // bone frame names
+    push_u32(&mut out, 0); // bone frames
+    push_u8(&mut out, 0); // english
+    for _ in 0..TOON_SLOT_COUNT {
+        push_fixed(&mut out, b"", TOON_TEXTURE_BYTES);
+    }
+    push_u32(&mut out, 1); // rigid bodies
+    push_fixed(&mut out, b"body", NAME_BYTES);
+    push_i16(&mut out, -1); // bone
+    push_u8(&mut out, 0); // group
+    push_u16(&mut out, 0); // non-collision mask
+    push_u8(&mut out, 0); // shape
+    push_vec3(&mut out, [0.0; 3]); // size
+    push_vec3(&mut out, [0.0; 3]); // position
+    push_vec3(&mut out, [0.0; 3]); // rotation
+    push_f32(&mut out, 1.0); // mass
+    push_f32(&mut out, 0.5); // linear damping
+    push_f32(&mut out, 0.5); // angular damping
+    push_f32(&mut out, 0.0); // restitution
+    push_f32(&mut out, 0.5); // friction
+    push_u8(&mut out, 0); // mode
+    push_u32(&mut out, 1); // constraints
+    push_fixed(&mut out, b"joint", NAME_BYTES);
+    push_u32(&mut out, 0); // body a
+    push_u32(&mut out, 0); // body b
+    for _ in 0..8 {
+        push_vec3(&mut out, [0.0; 3]);
+    }
+
+    let model = parse(&out, &Limits::default()).unwrap();
+    assert_eq!(model.rigid_bodies.len(), 1);
+    assert_eq!(model.constraints.len(), 1);
+    assert_eq!(model.constraints[0].rigid_body_a, 0);
+    let bytes = write(&model).unwrap();
+    let reparsed = parse(&bytes, &Limits::default()).unwrap();
+    assert_eq!(reparsed, model);
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+#[test]
+fn writes_minimal_model_round_trip() {
+    let model = parse(&minimal_pmd(), &Limits::default()).unwrap();
+    let bytes = write(&model).unwrap();
+    let reparsed = parse(&bytes, &Limits::default()).unwrap();
+    assert_eq!(reparsed, model);
+}
+
+#[test]
+fn writes_golden_vertex_block() {
+    let model = parse(&minimal_pmd(), &Limits::default()).unwrap();
+    let bytes = write(&model).unwrap();
+    assert_eq!(bytes.len(), 1469);
+    assert_eq!(
+        to_hex(&bytes[283..325]),
+        concat!(
+            "01000000",
+            "0000803F0000004000004040",
+            "000000000000803F00000000",
+            "0000803E0000403F",
+            "0000FFFF",
+            "3201",
+        )
+    );
+}
+
+#[test]
+fn writes_golden_material_block_with_toon_ff() {
+    let model = parse(&minimal_pmd(), &Limits::default()).unwrap();
+    let bytes = write(&model).unwrap();
+    assert_eq!(
+        to_hex(&bytes[335..409]),
+        concat!(
+            "01000000",
+            "0000803F0000803F0000803F0000803F",
+            "0000A040",
+            "000000000000000000000000",
+            "0000003F0000003F0000003F",
+            "FF01",
+            "03000000",
+            "7465782e626d70",
+            "00000000000000000000000000",
+        )
+    );
+}
+
+#[test]
+fn writer_rejects_mismatched_english_block() {
+    let mut model = parse(&minimal_pmd(), &Limits::default()).unwrap();
+    model.english = Some(PmdEnglish {
+        name: "model".to_owned(),
+        comment: String::new(),
+        bone_names: Vec::new(),
+        morph_names: Vec::new(),
+        frame_names: Vec::new(),
+    });
+    assert_eq!(
+        write(&model),
+        Err(FormatError::Malformed("PMD english bone names"))
+    );
+}

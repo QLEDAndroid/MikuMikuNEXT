@@ -6,11 +6,13 @@
 //! files fail with a [`FormatError`] instead of panicking.
 
 mod types;
+mod writer;
 
 #[cfg(test)]
 mod tests;
 
 pub use types::*;
+pub use writer::write;
 
 use crate::error::{FormatError, FormatResult};
 use crate::reader::{Limits, SafeReader};
@@ -84,6 +86,7 @@ fn parse_header(reader: &mut SafeReader<'_>) -> FormatResult<PmdHeader> {
 
 fn parse_vertices(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Vec<PmdVertex>> {
     let count = read_count_u32(reader, limits.max_vertices, "PMD vertices")?;
+    reader.ensure_elements(count, 38, "PMD vertices")?;
     let mut vertices = Vec::with_capacity(count);
     for _ in 0..count {
         let position = reader.read_vec3("PMD vertex position")?;
@@ -120,6 +123,7 @@ fn parse_faces(
     if !index_count.is_multiple_of(3) {
         return Err(FormatError::Malformed("PMD face indices"));
     }
+    reader.ensure_elements(index_count / 3, 6, "PMD face indices")?;
     let mut faces = Vec::with_capacity(index_count / 3);
     for _ in 0..index_count / 3 {
         let mut triangle = [0u16; 3];
@@ -144,6 +148,7 @@ fn parse_materials(
     limits: &Limits,
 ) -> FormatResult<Vec<PmdMaterial>> {
     let count = read_count_u32(reader, limits.max_materials, "PMD materials")?;
+    reader.ensure_elements(count, 70, "PMD materials")?;
     let total_indices = (triangle_count as u64) * 3;
     let mut assigned = 0u64;
     let mut materials = Vec::with_capacity(count);
@@ -182,6 +187,7 @@ fn parse_materials(
 
 fn parse_bones(reader: &mut SafeReader<'_>, limits: &Limits) -> FormatResult<Vec<PmdBone>> {
     let count = read_count_u16(reader, limits.max_bones, "PMD bones")?;
+    reader.ensure_elements(count, 39, "PMD bones")?;
     let mut bones = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.read_fixed_sjis(NAME_BYTES, "PMD bone name")?;
@@ -216,6 +222,7 @@ fn parse_iks(
     limits: &Limits,
 ) -> FormatResult<Vec<PmdIk>> {
     let count = read_count_u16(reader, limits.max_bones, "PMD ik chains")?;
+    reader.ensure_elements(count, 11, "PMD ik chains")?;
     let mut iks = Vec::with_capacity(count);
     for _ in 0..count {
         let bone = reader.read_u16("PMD ik bone")?;
@@ -248,6 +255,7 @@ fn parse_morphs(
     limits: &Limits,
 ) -> FormatResult<Vec<PmdMorph>> {
     let count = read_count_u16(reader, limits.max_morphs, "PMD morphs")?;
+    reader.ensure_elements(count, 25, "PMD morphs")?;
     let mut morphs = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.read_fixed_sjis(NAME_BYTES, "PMD morph name")?;
@@ -280,6 +288,7 @@ fn parse_morph_frames(
     limits: &Limits,
 ) -> FormatResult<Vec<u16>> {
     let count = read_count_u8(reader, limits.max_display_frames, "PMD morph frames")?;
+    reader.ensure_elements(count, 2, "PMD morph frames")?;
     let mut frames = Vec::with_capacity(count);
     for _ in 0..count {
         let morph = reader.read_u16("PMD morph frame")?;
@@ -294,6 +303,7 @@ fn parse_bone_frame_names(
     limits: &Limits,
 ) -> FormatResult<Vec<String>> {
     let count = read_count_u8(reader, limits.max_display_frames, "PMD bone frame names")?;
+    reader.ensure_elements(count, FRAME_NAME_BYTES, "PMD bone frame names")?;
     let mut names = Vec::with_capacity(count);
     for _ in 0..count {
         names.push(reader.read_fixed_sjis(FRAME_NAME_BYTES, "PMD bone frame name")?);
@@ -308,6 +318,7 @@ fn parse_bone_frames(
     limits: &Limits,
 ) -> FormatResult<Vec<PmdBoneFrame>> {
     let count = read_count_u32(reader, limits.max_display_items, "PMD bone frames")?;
+    reader.ensure_elements(count, 3, "PMD bone frames")?;
     let mut frames = Vec::with_capacity(count);
     for _ in 0..count {
         let bone = read_bone_ref(
@@ -375,6 +386,7 @@ fn parse_rigid_bodies(
     limits: &Limits,
 ) -> FormatResult<Vec<PmdRigidBody>> {
     let count = read_count_u32(reader, limits.max_rigid_bodies, "PMD rigid bodies")?;
+    reader.ensure_elements(count, 83, "PMD rigid bodies")?;
     let mut bodies = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.read_fixed_sjis(NAME_BYTES, "PMD rigid body name")?;
@@ -421,6 +433,7 @@ fn parse_constraints(
     limits: &Limits,
 ) -> FormatResult<Vec<PmdConstraint>> {
     let count = read_count_u32(reader, limits.max_joints, "PMD constraints")?;
+    reader.ensure_elements(count, 124, "PMD constraints")?;
     let mut constraints = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.read_fixed_sjis(NAME_BYTES, "PMD constraint name")?;

@@ -8,6 +8,9 @@ pub mod error;
 pub mod pmd;
 pub mod pmx;
 pub mod reader;
+pub mod vmd;
+pub mod vpd;
+pub mod writer;
 
 pub use error::{FormatError, FormatResult};
 pub use reader::{Limits, SafeReader, TextEncoding};

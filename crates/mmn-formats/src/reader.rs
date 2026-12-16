@@ -109,6 +109,27 @@ impl<'a> SafeReader<'a> {
         self.pos >= self.buf.len()
     }
 
+    /// Fails fast when a length-prefixed block cannot fit in the remaining bytes.
+    pub fn ensure_remaining(&self, len: usize, what: &'static str) -> FormatResult<()> {
+        if len > self.remaining() {
+            return Err(FormatError::UnexpectedEof(what));
+        }
+        Ok(())
+    }
+
+    /// Fails fast when `count` fixed-size elements cannot fit, before allocating.
+    pub fn ensure_elements(
+        &self,
+        count: usize,
+        element_size: usize,
+        what: &'static str,
+    ) -> FormatResult<()> {
+        let needed = count
+            .checked_mul(element_size)
+            .ok_or(FormatError::SizeOverflow(what))?;
+        self.ensure_remaining(needed, what)
+    }
+
     pub fn read_bytes(&mut self, len: usize, what: &'static str) -> FormatResult<&'a [u8]> {
         let end = self
             .pos

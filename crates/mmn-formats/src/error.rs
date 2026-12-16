@@ -31,6 +31,14 @@ pub enum FormatError {
     InvalidUtf8(&'static str),
     #[error("unsupported feature: {0}")]
     Unsupported(&'static str),
+    #[error("{what} text is too long: {bytes} bytes (max {max})")]
+    TextTooLong {
+        what: &'static str,
+        bytes: usize,
+        max: usize,
+    },
+    #[error("text for {0} cannot be encoded as Shift-JIS")]
+    UnencodableText(&'static str),
     #[error("malformed {0}")]
     Malformed(&'static str),
 }
