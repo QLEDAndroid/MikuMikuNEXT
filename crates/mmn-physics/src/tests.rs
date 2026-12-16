@@ -1107,10 +1107,11 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
         .unwrap();
 
     // Overlapping bodies connected by a 6-DOF joint must NOT push each other apart.
+    // Place at x=1.2 (still inside leg's [-2, 2] X span, away from skirt_a at x=0).
     let joint_b = world
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Sphere { radius: 0.5 },
-            position: Vec3::new(0.0, 0.1, 0.0),
+            position: Vec3::new(1.2, 0.1, 0.0),
             mode: BodyMode::Dynamic,
             mass: 1.0,
             collision_group: 0,
@@ -1122,7 +1123,7 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
         .add_joint_6dof(&Joint6DofConfig {
             body_a: leg,
             body_b: joint_b,
-            position: Vec3::new(0.0, 0.1, 0.0),
+            position: Vec3::new(1.2, 0.1, 0.0),
             rotation: Quat::IDENTITY,
             position_min: Vec3::ZERO,
             position_max: Vec3::ZERO,
