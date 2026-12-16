@@ -22,6 +22,7 @@
 #include <cmath>
 #include <mutex>
 #include <thread>
+#include <unordered_set>
 
 namespace {
 
@@ -97,8 +98,16 @@ public:
     }
 };
 
+inline uint64_t pack_body_pair(uint32_t a, uint32_t b) {
+    const uint32_t lo = std::min(a, b);
+    const uint32_t hi = std::max(a, b);
+    return (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+}
+
 class MmdGroupFilter final : public JPH::GroupFilter {
 public:
+    std::unordered_set<uint64_t> disabled_pairs;
+
     bool CanCollide(
         const JPH::CollisionGroup &inGroup1,
         const JPH::CollisionGroup &inGroup2
@@ -109,7 +118,16 @@ public:
         const uint16_t mask1 = static_cast<uint16_t>((s1 >> 4) & 0xFFFFu);
         const uint16_t g2 = static_cast<uint16_t>(s2 & 0xFu);
         const uint16_t mask2 = static_cast<uint16_t>((s2 >> 4) & 0xFFFFu);
-        return ((mask1 & (1u << g2)) != 0u) && ((mask2 & (1u << g1)) != 0u);
+        if (((mask1 & (1u << g2)) == 0u) || ((mask2 & (1u << g1)) == 0u)) {
+            return false;
+        }
+        if (!disabled_pairs.empty()) {
+            const uint64_t key = pack_body_pair(inGroup1.GetGroupID(), inGroup2.GetGroupID());
+            if (disabled_pairs.find(key) != disabled_pairs.end()) {
+                return false;
+            }
+        }
+        return true;
     }
 };
 
@@ -150,6 +168,7 @@ struct MmnJoltWorld {
     ObjectLayerPairFilterImpl object_layer_pair_filter;
     JPH::Ref<MmdGroupFilter> group_filter;
     JPH::PhysicsSystem physics_system;
+    uint32_t next_group_id = 1;
 
     explicit MmnJoltWorld(float gravity_y)
         : temp_allocator(8 * 1024 * 1024)
@@ -281,7 +300,12 @@ bool mmn_jolt_world_add_body(
     const uint32_t sub_group =
         (static_cast<uint32_t>(desc->collision_group & 0x0Fu))
         | (static_cast<uint32_t>(desc->collision_mask) << 4);
-    settings.mCollisionGroup = JPH::CollisionGroup(world->group_filter.GetPtr(), 0, sub_group);
+    const uint32_t unique_group_id = world->next_group_id++;
+    settings.mCollisionGroup = JPH::CollisionGroup(
+        world->group_filter.GetPtr(),
+        unique_group_id,
+        sub_group
+    );
 
     JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
     const JPH::BodyID id = bi.CreateAndAddBody(
@@ -381,6 +405,8 @@ bool mmn_jolt_world_add_joint_6dof(
     }
 
     JPH::Ref<JPH::TwoBodyConstraint> constraint;
+    uint32_t group_id_a = 0;
+    uint32_t group_id_b = 0;
     {
         const JPH::BodyID ids[2] = { id_a, id_b };
         JPH::BodyLockMultiWrite lock(world->physics_system.GetBodyLockInterface(), ids, 2);
@@ -389,11 +415,17 @@ bool mmn_jolt_world_add_joint_6dof(
         if (!b1 || !b2 || (!b1->IsDynamic() && !b2->IsDynamic())) {
             return false;
         }
+        group_id_a = b1->GetCollisionGroup().GetGroupID();
+        group_id_b = b2->GetCollisionGroup().GetGroupID();
         constraint = settings.Create(*b1, *b2);
     }
 
     if (!constraint) {
         return false;
+    }
+
+    if (group_id_a != 0 && group_id_b != 0) {
+        world->group_filter->disabled_pairs.insert(pack_body_pair(group_id_a, group_id_b));
     }
 
     auto *six_dof = static_cast<JPH::SixDOFConstraint *>(constraint.GetPtr());

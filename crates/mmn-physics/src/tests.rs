@@ -1049,3 +1049,115 @@ fn hanging_dynamic_chain_settles_downward_after_horizontal_impulse() {
         "chain stayed suspended instead of draping downward: dir={dir}, cos_angle={cos_angle}"
     );
 }
+
+#[test]
+fn pmx_collision_mask_polarity_and_joint_pair_disable() {
+    // 1. group=9, mask=0xFDAF (bit 9 = 0, bit 0 = 1):
+    //    - passes through another group=9, mask=0xFDAF body
+    //    - collides with group=0, mask=0xFFFF
+    // 2. mask=0x0000 collides with nothing
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let leg = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Box {
+                half_extents: Vec3::new(2.0, 0.2, 2.0),
+            },
+            position: Vec3::new(0.0, 0.0, 0.0),
+            mode: BodyMode::Kinematic,
+            collision_group: 0,
+            collision_mask: 0xFFFF,
+            ..Default::default()
+        })
+        .unwrap();
+    let skirt_a = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Sphere { radius: 0.25 },
+            position: Vec3::new(0.0, 1.0, 0.0),
+            mode: BodyMode::Dynamic,
+            mass: 1.0,
+            collision_group: 9,
+            collision_mask: 0xFDAF,
+            ..Default::default()
+        })
+        .unwrap();
+    // Static/kinematic group-9 blocker at y=0.5 directly above `leg` — skirt_a must pass through it!
+    let _skirt_blocker = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Box {
+                half_extents: Vec3::new(2.0, 0.1, 2.0),
+            },
+            position: Vec3::new(0.0, 0.6, 0.0),
+            mode: BodyMode::Kinematic,
+            collision_group: 9,
+            collision_mask: 0xFDAF,
+            ..Default::default()
+        })
+        .unwrap();
+    // mask=0x0000 body must pass through both skirt_blocker and leg!
+    let ghost = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Sphere { radius: 0.25 },
+            position: Vec3::new(0.5, 1.0, 0.0),
+            mode: BodyMode::Dynamic,
+            mass: 1.0,
+            collision_group: 0,
+            collision_mask: 0x0000,
+            ..Default::default()
+        })
+        .unwrap();
+
+    // Overlapping bodies connected by a 6-DOF joint must NOT push each other apart.
+    let joint_b = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Sphere { radius: 0.5 },
+            position: Vec3::new(0.0, 0.1, 0.0),
+            mode: BodyMode::Dynamic,
+            mass: 1.0,
+            collision_group: 0,
+            collision_mask: 0xFFFF,
+            ..Default::default()
+        })
+        .unwrap();
+    world
+        .add_joint_6dof(&Joint6DofConfig {
+            body_a: leg,
+            body_b: joint_b,
+            position: Vec3::new(0.0, 0.1, 0.0),
+            rotation: Quat::IDENTITY,
+            position_min: Vec3::ZERO,
+            position_max: Vec3::ZERO,
+            rotation_min: Vec3::splat(-0.5),
+            rotation_max: Vec3::splat(0.5),
+            position_spring: Vec3::ZERO,
+            rotation_spring: Vec3::ZERO,
+        })
+        .unwrap();
+
+    world.optimize_broadphase();
+    for _ in 0..60 {
+        world.step_single();
+    }
+
+    let (pos_skirt, _) = world.get_body_transform(skirt_a).unwrap();
+    let (pos_ghost, _) = world.get_body_transform(ghost).unwrap();
+    let (pos_joint_b, _) = world.get_body_transform(joint_b).unwrap();
+
+    // skirt_a passed through y=0.6 blocker (group 9) and rested on y=0.2 top of leg (group 0).
+    assert!(
+        pos_skirt.y < 0.6 && pos_skirt.y > 0.2,
+        "skirt_a should pass group-9 blocker and rest on group-0 leg, got y={}",
+        pos_skirt.y
+    );
+    // ghost (mask=0x0000) fell straight through everything.
+    assert!(
+        pos_ghost.y < -1.0,
+        "mask=0x0000 body should collide with nothing, got y={}",
+        pos_ghost.y
+    );
+    // joint_b stayed pinned at y=0.1 without being ejected by overlapping leg.
+    assert!(
+        (pos_joint_b.y - 0.1).abs() < 0.05,
+        "joint-connected overlapping body should not collide with leg, got y={}",
+        pos_joint_b.y
+    );
+}
