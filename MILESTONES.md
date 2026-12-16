@@ -14,10 +14,10 @@
 ## Milestone M1 — Core Scene, Formats & Legacy MMD Importer (`mmn-core`, `mmn-formats`)
 - **Goal**: Parse and validate `.pmx` (2.0/2.1), `.pmd`, `.vmd`, `.vpd`, `.x`, and `.pmm` (legacy MMD project), plus `.mmnx` native project save/load.
 - **Check & Recheck Gate**:
-  - [ ] Golden fixture tests pass for PMX, PMD, VMD, VPD, X, and PMM (Shift-JIS / UTF-8 / UTF-16LE encoding handled cleanly).
-  - [ ] FK + CCD/FABRIK IK solver + Bone Append/Grant + Morph (Vertex, Bone, UV, Material, Group) unit tests pass against reference poses.
-  - [ ] Bezier interpolation curve evaluation matches MMD VMD byte curves within `1e-4`.
-  - [ ] `bug-hunter` scan on `mmn-formats` reports 0 high/critical parser panics or OOM bounds issues on fuzz/malformed inputs.
+  - [x] Golden fixture tests pass for PMX, PMD, VMD, VPD, X, and PMM (Shift-JIS / UTF-8 / UTF-16LE encoding handled cleanly).
+  - [x] FK + CCD/FABRIK IK solver + Bone Append/Grant + Morph (Vertex, Bone, UV, Material, Group) unit tests pass against reference poses.
+  - [x] Bezier interpolation curve evaluation matches MMD VMD byte curves within `1e-4`.
+  - [x] `bug-hunter` scan on `mmn-formats` reports 0 high/critical parser panics or OOM bounds issues on fuzz/malformed inputs.
 
 ## Milestone M2 — Viewport & Basic Toon/PBR Renderer (`mmn-render`, `apps/mikumikunext`)
 - **Goal**: Windows DX12/Vulkan `wgpu` viewport rendering skinned PMX models with textures, toon ramps, sphere maps, edge outlines, and 60 FPS camera navigation.
