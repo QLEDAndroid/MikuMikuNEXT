@@ -262,13 +262,6 @@ impl<'a> Scanner<'a> {
             _ => Err(FormatError::Malformed(what)),
         }
     }
-
-    fn skip_separators(&mut self) -> FormatResult<()> {
-        while matches!(self.peek()?, Token::Semicolon | Token::Comma) {
-            self.next()?;
-        }
-        Ok(())
-    }
 }
 
 /// Parses a text-format `.x` file.
