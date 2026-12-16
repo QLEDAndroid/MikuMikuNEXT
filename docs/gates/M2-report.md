@@ -2,14 +2,14 @@
 
 - **Date**: 2026-12-16
 - **Agent**: Antigravity
-- **Commit / Branch**: `c3ada2c` / `milestone/m2`
-- **CI Run**: [#49812766135](https://github.com/QLEDAndroid/MikuMikuNEXT/actions/runs/49812766135) (Windows x64)
+- **Commit / Branch**: `8b850de` / `milestone/m2`
+- **CI Run**: [#49815168898](https://github.com/QLEDAndroid/MikuMikuNEXT/actions/runs/49815168898) (Windows x64)
 - **Pre-Release**: `m2-dev` (`mikumikunext.exe`, `mmn.exe`)
 
 ## 1. Automated Gate Checks (`.\scripts\ci-gate.ps1`)
 - [x] `cargo fmt --all -- --check` — PASS
 - [x] `cargo clippy --workspace --all-targets -- -D warnings` — PASS
-- [x] `cargo test --workspace` — PASS (`90` passed, `0` failed: `20` `mmn-core`, `66` `mmn-formats`, `4` `mmn-render`)
+- [x] `cargo test --workspace` — PASS (`92` passed, `0` failed: `20` `mmn-core`, `67` `mmn-formats`, `5` `mmn-render`)
 - [x] `cargo build --release -p mikumikunext -p mmn-cli` + `gh release` upload to `m2-dev` — PASS
 
 ## 2. Milestone-Specific Exit Criteria (from `MILESTONES.md`)
@@ -25,5 +25,5 @@
 - [x] `vendor/` directory remains unmodified in commits (`git diff` scoped to `crates/`, `apps/`, `.github/`, `docs/`, `MILESTONES.md`).
 
 ## 4. Sign-Off
-- **Status**: `APPROVED (CI #49812766135 GREEN; awaiting Headmaster DONE:)`
+- **Status**: `APPROVED (CI #49815168898 GREEN; awaiting Headmaster DONE:)`
 - **Next Milestone**: `M3 — Jolt Physics Integration (mmn-physics)`
