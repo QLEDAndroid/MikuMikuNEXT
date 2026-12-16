@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use mmn_core::SkeletonState;
-use mmn_formats::{pmx, Limits};
+use mmn_formats::{detect_magic, pmd, pmx, Limits, MmdAssetKind};
 use mmn_render::{wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -66,7 +66,7 @@ impl ApplicationHandler for App {
         let mut attrs = Window::default_attributes()
             .with_title("MikuMikuNEXT")
             .with_inner_size(LogicalSize::new(1280, 720));
-        if let Some(icon) = load_window_icon(Path::new("assets/branding/icons/icon-256.png")) {
+        if let Some(icon) = load_embedded_icon() {
             attrs = attrs.with_window_icon(Some(icon));
         }
 
@@ -235,8 +235,12 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn load_window_icon(path: &Path) -> Option<Icon> {
-    let img = mmn_render::image::open(path).ok()?.to_rgba8();
+const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../../../assets/branding/icons/icon-256.png");
+
+fn load_embedded_icon() -> Option<Icon> {
+    let img = mmn_render::image::load_from_memory(EMBEDDED_ICON_PNG)
+        .ok()?
+        .to_rgba8();
     let (w, h) = img.dimensions();
     Icon::from_rgba(img.into_raw(), w, h).ok()
 }
@@ -246,11 +250,41 @@ fn load_scene(model_path: Option<&Path>) -> Result<RenderScene> {
         return Ok(RenderScene::placeholder_scene());
     };
     let bytes =
-        std::fs::read(path).with_context(|| format!("failed to read PMX: {}", path.display()))?;
-    let pmx_model = pmx::parse(&bytes, &Limits::default())
-        .with_context(|| format!("failed to parse PMX: {}", path.display()))?;
-    let skeleton = SkeletonState::new(pmx_model.bones.len());
-    Ok(RenderScene::from_pmx(&pmx_model, &skeleton, path.parent()))
+        std::fs::read(path).with_context(|| format!("failed to read model: {}", path.display()))?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("pmx") => {
+            let m = pmx::parse(&bytes, &Limits::default())
+                .with_context(|| format!("failed to parse PMX: {}", path.display()))?;
+            let skel = SkeletonState::new(m.bones.len());
+            Ok(RenderScene::from_pmx(&m, &skel, path.parent()))
+        }
+        Some("pmd") => {
+            let m = pmd::parse(&bytes, &Limits::default())
+                .with_context(|| format!("failed to parse PMD: {}", path.display()))?;
+            let skel = SkeletonState::new(m.bones.len());
+            Ok(RenderScene::from_pmd(&m, &skel, path.parent()))
+        }
+        _ => match detect_magic(&bytes) {
+            MmdAssetKind::Pmx => {
+                let m = pmx::parse(&bytes, &Limits::default())?;
+                let skel = SkeletonState::new(m.bones.len());
+                Ok(RenderScene::from_pmx(&m, &skel, path.parent()))
+            }
+            MmdAssetKind::Pmd => {
+                let m = pmd::parse(&bytes, &Limits::default())?;
+                let skel = SkeletonState::new(m.bones.len());
+                Ok(RenderScene::from_pmd(&m, &skel, path.parent()))
+            }
+            _ => bail!(
+                "unsupported model format (expected .pmx or .pmd): {}",
+                path.display()
+            ),
+        },
+    }
 }
 
 fn main() -> Result<()> {

@@ -10,6 +10,7 @@ use std::path::Path;
 
 use image::RgbaImage;
 use mmn_core::SkeletonState;
+use mmn_formats::pmd::PmdModel;
 use mmn_formats::pmx::PmxModel;
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +57,23 @@ impl Default for RaycastSettings {
     }
 }
 
+/// Renders a single headless PNG snapshot of a pre-built `RenderScene`.
+pub fn render_scene_snapshot(
+    scene: &RenderScene,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, RenderError> {
+    let ctx = RenderContext::new_headless()?;
+    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let gpu_scene = renderer.upload_scene(&ctx, scene);
+    let camera = OrbitCamera::frame_bounds(
+        scene.bounds_min,
+        scene.bounds_max,
+        width as f32 / height.max(1) as f32,
+    );
+    renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)
+}
+
 /// Renders a single headless PNG snapshot of a PMX model framed by an orbit camera.
 pub fn render_pmx_snapshot(
     model: &PmxModel,
@@ -64,16 +82,20 @@ pub fn render_pmx_snapshot(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage, RenderError> {
-    let ctx = RenderContext::new_headless()?;
-    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     let scene = RenderScene::from_pmx(model, skeleton, base_dir);
-    let gpu_scene = renderer.upload_scene(&ctx, &scene);
-    let camera = OrbitCamera::frame_bounds(
-        scene.bounds_min,
-        scene.bounds_max,
-        width as f32 / height.max(1) as f32,
-    );
-    renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)
+    render_scene_snapshot(&scene, width, height)
+}
+
+/// Renders a single headless PNG snapshot of a PMD model framed by an orbit camera.
+pub fn render_pmd_snapshot(
+    model: &PmdModel,
+    skeleton: &SkeletonState,
+    base_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, RenderError> {
+    let scene = RenderScene::from_pmd(model, skeleton, base_dir);
+    render_scene_snapshot(&scene, width, height)
 }
 
 #[cfg(test)]
@@ -242,5 +264,69 @@ mod tests {
             validation_err.is_none(),
             "unexpected wgpu validation error in edge cases: {validation_err:?}"
         );
+    }
+
+    #[test]
+    fn headless_pmd_model_renders_png_without_validation_errors() {
+        use mmn_formats::pmd::{PmdHeader, PmdMaterial, PmdVertex};
+
+        let pmd = PmdModel {
+            header: PmdHeader {
+                version: 2.0,
+                name: "TestPMD".into(),
+                comment: String::new(),
+            },
+            vertices: vec![
+                PmdVertex {
+                    position: [-1.0, -1.0, 0.0],
+                    normal: [0.0, 0.0, -1.0],
+                    uv: [0.0, 1.0],
+                    bone_indices: [0, u16::MAX],
+                    weight: 1.0,
+                    edge: 0,
+                },
+                PmdVertex {
+                    position: [0.0, 1.0, 0.0],
+                    normal: [0.0, 0.0, -1.0],
+                    uv: [0.5, 0.0],
+                    bone_indices: [0, u16::MAX],
+                    weight: 1.0,
+                    edge: 0,
+                },
+                PmdVertex {
+                    position: [1.0, -1.0, 0.0],
+                    normal: [0.0, 0.0, -1.0],
+                    uv: [1.0, 1.0],
+                    bone_indices: [0, u16::MAX],
+                    weight: 1.0,
+                    edge: 0,
+                },
+            ],
+            faces: vec![[0, 1, 2]],
+            materials: vec![PmdMaterial {
+                diffuse: [0.3, 0.8, 0.9, 1.0],
+                specular: [0.2, 0.2, 0.2],
+                shininess: 8.0,
+                ambient: [0.4, 0.4, 0.4],
+                toon_index: -1,
+                edge: 1,
+                face_index_count: 3,
+                texture: String::new(),
+            }],
+            bones: Vec::new(),
+            iks: Vec::new(),
+            morphs: Vec::new(),
+            morph_frames: Vec::new(),
+            bone_frame_names: Vec::new(),
+            bone_frames: Vec::new(),
+            english: None,
+            toon_textures: Vec::new(),
+            rigid_bodies: Vec::new(),
+            constraints: Vec::new(),
+        };
+        let skeleton = SkeletonState::new(0);
+        let img = render_pmd_snapshot(&pmd, &skeleton, None, 64, 64).expect("pmd snapshot");
+        assert_eq!(img.dimensions(), (64, 64));
+        assert_ne!(img.get_pixel(32, 32).0, img.get_pixel(0, 0).0);
     }
 }

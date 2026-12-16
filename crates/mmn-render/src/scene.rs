@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use mmn_core::SkeletonState;
+use mmn_formats::pmd::PmdModel;
 use mmn_formats::pmx::{PmxModel, PmxMorphKind, PmxSkin, PmxToon};
 
 #[repr(C)]
@@ -181,6 +182,115 @@ impl RenderScene {
         scene
     }
 
+    /// Bridges a parsed legacy `.pmd` model and evaluated skeleton into a `RenderScene`.
+    pub fn from_pmd(model: &PmdModel, skeleton: &SkeletonState, base_dir: Option<&Path>) -> Self {
+        let mut bounds_min = Vec3::splat(f32::INFINITY);
+        let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+
+        let vertices: Vec<BaseVertex> = model
+            .vertices
+            .iter()
+            .map(|v| {
+                let p = Vec3::from_array(v.position);
+                bounds_min = bounds_min.min(p);
+                bounds_max = bounds_max.max(p);
+                let (joints, weights) = match v.secondary_bone() {
+                    Some(b1) => (
+                        [v.bone_indices[0] as u32, b1 as u32, 0, 0],
+                        [v.weight, 1.0 - v.weight, 0.0, 0.0],
+                    ),
+                    None => ([v.bone_indices[0] as u32, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
+                };
+                BaseVertex {
+                    pos_edge: [
+                        v.position[0],
+                        v.position[1],
+                        v.position[2],
+                        if v.edge == 0 { 1.0 } else { 0.0 },
+                    ],
+                    normal_pad: [v.normal[0], v.normal[1], v.normal[2], 0.0],
+                    uv_pad: [v.uv[0], v.uv[1], 0.0, 0.0],
+                    joints,
+                    weights,
+                }
+            })
+            .collect();
+
+        if vertices.is_empty() {
+            bounds_min = Vec3::new(-1.0, 0.0, -1.0);
+            bounds_max = Vec3::new(1.0, 20.0, 1.0);
+        }
+
+        let mut indices = Vec::with_capacity(model.faces.len() * 3);
+        for tri in &model.faces {
+            indices.extend_from_slice(&[tri[0] as u32, tri[1] as u32, tri[2] as u32]);
+        }
+
+        let resolve_rel = |rel: &str| -> Option<PathBuf> {
+            let trimmed = rel.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let normalized = trimmed.replace('\\', "/");
+            Some(match base_dir {
+                Some(dir) => dir.join(normalized),
+                None => PathBuf::from(normalized),
+            })
+        };
+
+        let mut materials = Vec::with_capacity(model.materials.len());
+        let mut cursor = 0_u32;
+        let total_indices = indices.len() as u32;
+
+        for mat in &model.materials {
+            let remaining = total_indices.saturating_sub(cursor);
+            let count = mat.face_index_count.min(remaining);
+
+            let (texture_path, sphere_path, environment_mode) =
+                split_pmd_texture(&mat.texture, &resolve_rel);
+
+            let (toon_path, internal_toon) = if mat.toon_index >= 0 {
+                let idx = mat.toon_index as usize;
+                let path = model.toon_textures.get(idx).and_then(|s| resolve_rel(s));
+                (path, Some(mat.toon_index as u8))
+            } else {
+                (None, None)
+            };
+
+            materials.push(RenderMaterial {
+                diffuse: mat.diffuse,
+                specular: mat.specular,
+                specularity: mat.shininess,
+                ambient: mat.ambient,
+                edge_color: [0.0, 0.0, 0.0, 1.0],
+                edge_scale: if mat.edge != 0 { 1.0 } else { 0.0 },
+                double_sided: mat.diffuse[3] < 0.999,
+                draw_edge: mat.edge != 0,
+                index_offset: cursor,
+                index_count: count,
+                texture_path,
+                toon_path,
+                internal_toon,
+                sphere_path,
+                environment_mode,
+            });
+            cursor = cursor.saturating_add(count);
+        }
+
+        let morph_deltas = vec![[0.0; 4]; vertices.len()];
+        let mut scene = Self {
+            vertices,
+            indices,
+            materials,
+            bone_matrices: Vec::new(),
+            morph_deltas,
+            bounds_min,
+            bounds_max,
+        };
+        scene.update_skeleton(skeleton);
+        scene
+    }
+
     /// Fallback ground-grid / placeholder quad scene when no `--model` is supplied.
     pub fn placeholder_scene() -> Self {
         let vertices = vec![
@@ -267,6 +377,36 @@ impl RenderScene {
                     }
                 }
             }
+        }
+    }
+}
+
+fn split_pmd_texture(
+    raw: &str,
+    resolve: &impl Fn(&str) -> Option<PathBuf>,
+) -> (Option<PathBuf>, Option<PathBuf>, u8) {
+    let sphere_mode_for = |name: &str| -> u8 {
+        let lower = name.trim().to_ascii_lowercase();
+        if lower.ends_with(".spa") {
+            2
+        } else if lower.ends_with(".sph") {
+            1
+        } else {
+            0
+        }
+    };
+
+    if let Some((a, b)) = raw.split_once('*') {
+        let mode = sphere_mode_for(b);
+        let tex = resolve(a);
+        let sphere = if mode > 0 { resolve(b) } else { None };
+        (tex, sphere, mode)
+    } else {
+        let mode = sphere_mode_for(raw);
+        if mode > 0 {
+            (None, resolve(raw), mode)
+        } else {
+            (resolve(raw), None, 0)
         }
     }
 }
