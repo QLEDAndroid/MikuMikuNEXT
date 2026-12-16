@@ -48,7 +48,7 @@ foreach ($m in $models) {
     $exitCode = $LASTEXITCODE
     $reportPath = Join-Path $outDir "report.json"
     if (Test-Path $reportPath) {
-        $r = Get-Content $reportPath -Raw | ConvertFrom-Json
+        $r = Get-Content $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $status = if ($r.passed -and $exitCode -eq 0) { "PASS" } else { "FAIL" }
         if ($status -eq "FAIL") { $anyFailed = $true }
         $rows += [PSCustomObject]@{
