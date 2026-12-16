@@ -218,7 +218,15 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    fn skip_separators(&mut self) -> FormatResult<()> {
+        while matches!(self.peek()?, Token::Semicolon | Token::Comma) {
+            self.next()?;
+        }
+        Ok(())
+    }
+
     fn next_u32(&mut self, what: &'static str) -> FormatResult<u32> {
+        self.skip_separators()?;
         match self.next()? {
             Token::Number(number) => {
                 if number < 0.0 || number.fract() != 0.0 || number > u32::MAX as f32 {
@@ -240,6 +248,7 @@ impl<'a> Scanner<'a> {
         what: &'static str,
         element_bytes: usize,
     ) -> FormatResult<usize> {
+        self.skip_separators()?;
         let count = self.next_u32(what)? as usize;
         if count > max {
             return Err(FormatError::CountLimitExceeded {
@@ -256,6 +265,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn next_f32(&mut self, what: &'static str) -> FormatResult<f32> {
+        self.skip_separators()?;
         match self.next()? {
             Token::Number(number) => Ok(number),
             Token::Eof => Err(FormatError::UnexpectedEof(what)),
