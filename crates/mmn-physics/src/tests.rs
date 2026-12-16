@@ -932,7 +932,9 @@ fn spinning_dancing_root_dynamic_and_dynamic_bone_pos_chains_stay_bounded() {
         let t = frame as f32 / 30.0;
         poses[0].translation = Vec3::new((t * 5.0).sin() * 3.0, (t * 6.0).sin() * 0.8, 0.0);
         poses[0].rotation = Quat::from_rotation_y(t * 4.0);
-        skeleton.evaluate_fk_into(&poses, &mut state, false).unwrap();
+        skeleton
+            .evaluate_fk_into(&poses, &mut state, false)
+            .unwrap();
 
         rig.sync_before_physics(&mut world, &state);
         for _ in 0..2 {
