@@ -350,8 +350,7 @@ fn parse_bones(
         let inherit =
             if flags & (bone_flags::INHERIT_ROTATION | bone_flags::INHERIT_TRANSLATION) != 0 {
                 Some(PmxInherit {
-                    parent: reader
-                        .read_pmx_signed_index(sizes.bone, "PMX bone inherit parent")?,
+                    parent: reader.read_pmx_signed_index(sizes.bone, "PMX bone inherit parent")?,
                     weight: reader.read_f32("PMX bone inherit weight")?,
                 })
             } else {
