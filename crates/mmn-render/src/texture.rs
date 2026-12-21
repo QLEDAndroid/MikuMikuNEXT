@@ -72,7 +72,7 @@ pub enum TextureDecodeError {
     #[error("DDS parse error: {0}")]
     DdsParse(#[from] ddsfile::Error),
     #[error("BCn decode error: {0}")]
-    BcnDecode(#[from] bcndecode::BcnDecodeError),
+    BcnDecode(#[from] bcndecode::Error),
     #[error("unsupported DDS format: {0}")]
     UnsupportedDds(String),
     #[error("invalid texture dimensions: {0}x{1}")]
@@ -224,9 +224,6 @@ fn dds_bcn_encoding(dds: &Dds) -> Option<BcnEncoding> {
             DxgiFormat::BC6H_Typeless | DxgiFormat::BC6H_UF16 | DxgiFormat::BC6H_SF16 => {
                 Some(BcnEncoding::Bc6H)
             }
-            DxgiFormat::BC7_Typeless | DxgiFormat::BC7_UNorm | DxgiFormat::BC7_UNorm_sRGB => {
-                Some(BcnEncoding::Bc7)
-            }
             _ => None,
         };
     }
@@ -236,14 +233,12 @@ fn dds_bcn_encoding(dds: &Dds) -> Option<BcnEncoding> {
             D3DFormat::DXT1 => Some(BcnEncoding::Bc1),
             D3DFormat::DXT2 | D3DFormat::DXT3 => Some(BcnEncoding::Bc2),
             D3DFormat::DXT4 | D3DFormat::DXT5 => Some(BcnEncoding::Bc3),
-            D3DFormat::ATI1 => Some(BcnEncoding::Bc4),
-            D3DFormat::ATI2 => Some(BcnEncoding::Bc5),
             _ => None,
         };
     }
 
     if let Some(fourcc) = dds.header.spf.fourcc.as_ref() {
-        return match &fourcc.0 {
+        return match &fourcc.0.to_le_bytes() {
             b"DXT1" => Some(BcnEncoding::Bc1),
             b"DXT2" | b"DXT3" => Some(BcnEncoding::Bc2),
             b"DXT4" | b"DXT5" => Some(BcnEncoding::Bc3),
