@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-21
 - **Agent**: Antigravity
-- **Commit / Branch**: `e61627f` on `milestone/m4` (CI Run `50810199286`)
+- **Commit / Branch**: `3665a70` on `milestone/m4` (CI Run `50815757096`)
 
 ## 1. Automated Gate Checks (GitHub Actions `ci-windows.yml`)
 - [x] `cargo fmt --all -- --check` — PASS (offloaded to GitHub Actions per ADR-011)
@@ -20,13 +20,14 @@
 - [x] Live-physics polish & spin stability: loop `reset_to_pose`, `> 4.0` MMD-unit kinematic teleport guard, PMX→Jolt damping rate `-ln(1 - d)` capped at `4.0`, and 60 Hz substepping (`2x` per 30 fps frame) in `mmn qa`.
 - [x] Dedicated offline MP4 exporter `mmn render` (`--model`, `--motion`, `--camera`, `--audio`, `--shader`, `--emd`, `--mmnmat`, `--width`, `--height`, `--fps`, `--frames`, `--out`).
 
-## 3. Real-Model QA Scorecard (`m4-dev`, AMD Radeon IntegratedGpu)
+- [x] Batch 3.6 polish: softened Jolt 6-DOF angular position-motor frequency (`sqrt(k) * 0.08`, clamped `0.05..0.9 Hz`, damping `0.50`) and position spring (`0.25x`, clamped `0.2..6.0 Hz`) so scarves/twintails drape naturally under gravity (`-9.81 m/s²` = `-122.6` MMD units/s² at `MMD_TO_METERS = 0.08`), and dramatically differentiated all 4 standalone WGSL shader packs (`pdaft-ft`, `pdmm-toon`, `pdx-f2nd`, `pjsk-sekai`).
+- [x] Real-model QA Scorecard (`m4-dev`, AMD Radeon IntegratedGpu)
 | Model | AvgFPS | PhysicsMs | MaxDrift | LockedStretch | NaNs | Status |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `Miku_Hatsune.pmd` | 819.5 | 0.00 | 0.651 | 0.0000 | 0 | PASS |
-| `PDAFT_Miku.pmx` | 22.4 | 43.09 | 1.011 | 0.0264 | 0 | PASS |
-| `YYB_Miku_10th.pmx` | 8.1 | 88.90 | 2.172 | 1.4059 | 0 | PASS |
-| `Sour Snow Miku 2022.pmx` (300f Patchwork) | 20.7 | 47.39 | 1.390 | 1.7680 | 0 | PASS |
+| `Miku_Hatsune.pmd` | 1188.0 | 0.00 | 0.651 | 0.0000 | 0 | PASS |
+| `PDAFT_Miku.pmx` | 21.3 | 45.51 | 1.011 | 0.0299 | 0 | PASS |
+| `YYB_Miku_10th.pmx` | 7.9 | 100.65 | 2.172 | 1.4059 | 0 | PASS |
+| `Sour Snow Miku 2022.pmx` (300f Patchwork) | 14.5 | 67.60 | 1.390 | 1.8059 | 0 | PASS |
 
 ## 4. Quality & Audit Recheck
 - [x] Single-pass `bug-hunter` audit over `crates/mmn-render/`: fixed `MAX_DECODE_DIM = 8192` & `MAX_GIF_FRAMES = 512` caps; `0` open Critical/High.
