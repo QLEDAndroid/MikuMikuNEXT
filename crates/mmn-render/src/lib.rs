@@ -686,7 +686,7 @@ mod tests {
     fn group_morph_expands_vertex_offsets_and_clamps_weights() {
         use mmn_formats::pmx::{
             PmxGlobals, PmxGroupMorphOffset, PmxHeader, PmxIndexSizes, PmxMorph, PmxMorphKind,
-            PmxTextEncoding, PmxVersion, PmxVertexMorphOffset,
+            PmxVersion, PmxVertexMorphOffset, TextEncoding,
         };
 
         let mut scene = RenderScene::placeholder_scene();
@@ -694,8 +694,8 @@ mod tests {
             header: PmxHeader {
                 version: PmxVersion::V2_0,
                 globals: PmxGlobals {
-                    encoding: PmxTextEncoding::Utf16Le,
-                    extra_uvs: 0,
+                    text_encoding: TextEncoding::Utf16Le,
+                    extra_uv_count: 0,
                     index_sizes: PmxIndexSizes {
                         vertex: 2,
                         texture: 1,
