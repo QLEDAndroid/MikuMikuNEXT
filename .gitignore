@@ -10,3 +10,7 @@ Thumbs.db
 
 # Local legacy closed-source MMD/MME/MMM reference binaries
 /tools/legacy-mmd/
+
+.vscode/
+/mikumikunext.exe
+/mmn.exe
