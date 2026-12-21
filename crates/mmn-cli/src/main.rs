@@ -982,6 +982,10 @@ fn run_qa(
     let mut vmd_ms_sum = 0.0f64;
     let mut fk_ik_ms_sum = 0.0f64;
     let mut phys_ms_sum = 0.0f64;
+    let mut sync_before_ms_sum = 0.0f64;
+    let mut jolt_step_ms_sum = 0.0f64;
+    let mut sync_after_ms_sum = 0.0f64;
+    let mut stretch_check_ms_sum = 0.0f64;
     let mut render_ms_sum = 0.0f64;
     let mut total_ms_samples = Vec::with_capacity(frames as usize);
     let mut accum = IntegrityAccum::default();
@@ -1008,11 +1012,19 @@ fn run_qa(
             // Substep at 60 Hz (2x per 30 fps VMD frame) to prevent locked-joint stretch spikes on fast spins.
             let sub_dt = 1.0 / 60.0;
             for _ in 0..2 {
+                let ts = Instant::now();
                 rig.sync_before_physics_with_dt(&mut phys_world, &state, sub_dt);
-                phys_world.step_with_collision_steps(sub_dt, 1);
+                sync_before_ms_sum += ts.elapsed().as_secs_f64() * 1000.0;
+                let tj = Instant::now();
+                phys_world.step_with_collision_steps(sub_dt, 2);
+                jolt_step_ms_sum += tj.elapsed().as_secs_f64() * 1000.0;
             }
+            let ta = Instant::now();
             rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
+            sync_after_ms_sum += ta.elapsed().as_secs_f64() * 1000.0;
+            let tc = Instant::now();
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
+            stretch_check_ms_sum += tc.elapsed().as_secs_f64() * 1000.0;
         }
         let phys_ms = t2.elapsed().as_secs_f64() * 1000.0;
         phys_ms_sum += phys_ms;
@@ -1175,6 +1187,14 @@ fn run_qa(
         report.max_locked_joint_stretch,
         report.nan_or_inf_bones,
         if report.passed { "PASS" } else { "FAIL" }
+    );
+
+    println!(
+        "  phys split: sync_before={:.2}ms jolt_step={:.2}ms sync_after={:.2}ms stretch_check={:.2}ms",
+        sync_before_ms_sum / n,
+        jolt_step_ms_sum / n,
+        sync_after_ms_sum / n,
+        stretch_check_ms_sum / n
     );
 
     if !report.passed {
