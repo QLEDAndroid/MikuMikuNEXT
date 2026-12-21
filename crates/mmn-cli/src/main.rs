@@ -662,7 +662,7 @@ fn run_offline_render(
         (HashMap::new(), HashMap::new(), 0)
     };
 
-    let mut cam_keys: Vec<vmd::VmdCameraKeyframe> = if let Some(cpath) = camera_path {
+    let mut cam_keys: Vec<vmd::VmdCameraFrame> = if let Some(cpath) = camera_path {
         let cbytes = std::fs::read(cpath)
             .with_context(|| format!("failed to read camera VMD: {}", cpath.display()))?;
         let cmodel = vmd::parse(&cbytes, &Limits::default())?;
@@ -795,12 +795,13 @@ fn run_offline_render(
                 &cam_keys[pos.saturating_sub(1)]
             };
             OrbitCamera {
-                target: Vec3::from_array(k.target),
+                target: Vec3::from_array(k.position),
                 distance: k.distance.abs().max(1.0),
                 yaw: k.rotation[1],
                 pitch: k.rotation[0].clamp(-1.45, 1.45),
-                fov_y: k.fov_degrees.clamp(10.0, 120.0).to_radians(),
+                fov_y_radians: (k.fov as f32).clamp(10.0, 120.0).to_radians(),
                 aspect,
+                ..default_cam
             }
         } else {
             default_cam
