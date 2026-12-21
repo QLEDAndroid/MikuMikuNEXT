@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn pmx_damping_converts_to_jolt_continuous_rate() {
         assert!((pmx_damping_to_jolt(0.0) - 0.0).abs() < 1e-6);
-        assert!((pmx_damping_to_jolt(0.5) - 0.693_147_2).abs() < 1e-4);
+        assert!((pmx_damping_to_jolt(0.5) - std::f32::consts::LN_2).abs() < 1e-4);
         assert!(pmx_damping_to_jolt(0.95) > 2.9);
         assert!(pmx_damping_to_jolt(1.0) <= 12.0);
         assert_eq!(pmx_damping_to_jolt(f32::NAN), 0.0);
