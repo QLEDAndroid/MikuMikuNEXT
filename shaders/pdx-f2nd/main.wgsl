@@ -56,6 +56,32 @@ fn safe_norm(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
+fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
+    let lc = raycast.light_view_proj * vec4<f32>(world_pos, 1.0);
+    if lc.w <= 1e-5 {
+        return 1.0;
+    }
+    let ndc = lc.xyz / lc.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0045;
+    let dref = ndc.z - bias;
+    let t = raycast.ground_color.w;
+    var vis = 0.0;
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, -t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, -t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, t), dref);
+    return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
+}
+
+fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
+    let y = max(x, vec3<f32>(0.0));
+    return clamp((y * (2.51 * y + 0.03)) / (y * (2.43 * y + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @vertex
 fn vs_shadow(v: VertexIn) -> @builtin(position) vec4<f32> {
     return raycast.light_view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
@@ -88,13 +114,24 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
     var albedo = clamp(tex.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    // Soft pastel lift blending slightly toward warm ivory.
-    albedo = mix(albedo, vec3<f32>(1.0, 0.96, 0.90), 0.14);
+    let env_mode = i32(material.ambient_env.w + 0.5);
+    var sphere_add = vec3<f32>(0.0);
+    if env_mode == 1 || env_mode == 2 {
+        let vn = safe_norm((camera.view * vec4<f32>(n, 0.0)).xyz);
+        let suv = clamp(vec2<f32>(vn.x * 0.5 + 0.5, -vn.y * 0.5 + 0.5), vec2<f32>(0.01), vec2<f32>(0.99));
+        let srgb = textureSample(sphere_tex, tex_sampler, suv).rgb;
+        if env_mode == 1 {
+            albedo = albedo * srgb;
+        } else {
+            sphere_add = srgb * 0.65;
+        }
+    }
 
-    // Very soft Half-Lambert wrap with lifted warm studio fill.
+    // Half-Lambert wrap with warm-mauve shadow floor and PCF shadow map.
+    let vis = sample_shadow(in.world_pos, n, l);
     let ndotl = dot(n, l);
-    let hl = pow(clamp(ndotl * 0.5 + 0.5, 0.0, 1.0), 0.75);
-    let warm_fill = vec3<f32>(0.92, 0.78, 0.72);
+    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.35 + 0.65 * vis), 0.0, 1.0), 0.85);
+    let warm_fill = select(vec3<f32>(0.42, 0.34, 0.40), vec3<f32>(0.62, 0.44, 0.44), cls == 1);
     let key_tint = vec3<f32>(1.28, 1.18, 1.06);
     var lit = albedo * mix(warm_fill, key_tint, hl);
 
@@ -102,15 +139,21 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if cls == 1 {
         let sss = vec3<f32>(1.0, 0.62, 0.48) * pow(clamp(1.0 - max(ndotl, 0.0), 0.0, 1.0), 1.6) * 0.32;
         lit = lit + albedo * sss;
+    } else if cls == 5 {
+        lit = albedo;
     }
 
-    // Soft glowing golden-white rim & gentle specular bloom.
+    // Soft golden-white rim (disabled on eyes) & specular highlight.
+    let ndoth = max(dot(n, h), 0.0);
     let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 1.9);
-    let rim = vec3<f32>(1.0, 0.94, 0.80) * fres * 0.75;
-    let spec = vec3<f32>(1.0, 0.96, 0.88) * pow(max(dot(n, h), 0.0), 16.0) * 0.35;
-    let emissive = albedo * 0.16;
+    let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * 0.30, vec3<f32>(0.0), cls == 5);
+    let spec = select(
+        vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 16.0) * 0.35 * vis,
+        vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45,
+        cls == 5,
+    );
 
-    let out_rgb = clamp((lit + rim + spec + emissive) * max(raycast.params.w, 1.0), vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_rgb = aces_tonemap((lit + rim + spec + sphere_add) * raycast.params.w);
     return vec4<f32>(out_rgb, alpha);
 }
 

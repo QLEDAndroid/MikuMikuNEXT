@@ -1162,3 +1162,121 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
         pos_joint_b.y
     );
 }
+
+#[test]
+fn dynamic_bone_pos_chain_hangs_downward_and_stays_anchored() {
+    // Horizontal scarf chain of 3 DynamicBonePos (mode 2) links + 1 non-physics tip bone.
+    let link_len = 1.5f32;
+    let mut bones = vec![BoneDef::new("neck", None, Vec3::new(0.0, 12.0, 0.0))];
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "neck_rb".into(),
+        name_universal: "neck_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xFFFC,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.5, 0.0, 0.0],
+        position: [0.0, 12.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.1,
+        angular_damping: 0.1,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0, // Kinematic
+    }];
+    let mut pmx_joints = Vec::new();
+
+    for i in 0..3usize {
+        let anchor_x = i as f32 * link_len;
+        let center_x = (i as f32 + 0.5) * link_len;
+        bones.push(BoneDef::new(
+            format!("scarf_{i}"),
+            Some(i),
+            Vec3::new(anchor_x, 12.0, 0.0),
+        ));
+        pmx_bodies.push(PmxRigidBody {
+            name_local: format!("scarf_{i}_rb"),
+            name_universal: format!("scarf_{i}_rb"),
+            bone: Some((i + 1) as u32),
+            group: 1,
+            non_collision_mask: 0xFFFC,
+            shape: RIGID_BODY_SHAPE_BOX,
+            size: [link_len * 0.5, 0.25, 0.25],
+            position: [center_x, 12.0, 0.0],
+            rotation: [0.0; 3],
+            mass: 0.8,
+            linear_damping: 0.2,
+            angular_damping: 0.2,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: 2, // DynamicBonePos
+        });
+        pmx_joints.push(PmxJoint {
+            name_local: format!("scarf_{i}_j"),
+            name_universal: format!("scarf_{i}_j"),
+            joint_type: 0,
+            rigid_body_a: i as u32,
+            rigid_body_b: (i + 1) as u32,
+            position: [anchor_x, 12.0, 0.0],
+            rotation: [0.0; 3],
+            position_min: [0.0; 3],
+            position_max: [0.0; 3],
+            rotation_min: [-2.0; 3],
+            rotation_max: [2.0; 3],
+            position_spring: [0.0; 3],
+            rotation_spring: [5.0; 3],
+        });
+    }
+    // Non-physics tip child bone must follow scarf_2 after physics.
+    bones.push(BoneDef::new(
+        "scarf_tip",
+        Some(3),
+        Vec3::new(3.0 * link_len, 12.0, 0.0),
+    ));
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+
+    let poses = vec![BonePose::default(); skeleton.len()];
+    let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
+    let root_initial = state.world_position(0);
+    rig.reset_to_pose(&mut world, &state);
+
+    for _ in 0..180 {
+        rig.sync_before_physics(&mut world, &state);
+        world.step_single();
+        rig.sync_after_physics(&world, &skeleton, &mut state);
+    }
+
+    // Root must not drift downward; scarf_0 must stay anchored at neck.
+    let root_pos = state.world_position(0);
+    let scarf0_pos = state.world_position(1);
+    assert!(
+        (root_pos - root_initial).length() < 1e-4,
+        "root drifted: {root_initial} -> {root_pos}"
+    );
+    assert!(
+        (scarf0_pos - root_pos).length() < 1e-4,
+        "scarf_0 unanchored from parent: {scarf0_pos} vs {root_pos}"
+    );
+
+    // Every child link and non-physics tip must preserve exact parent-to-child bind length.
+    for child in 2..skeleton.len() {
+        let seg_len = (state.world_position(child) - state.world_position(child - 1)).length();
+        assert!(
+            (seg_len - link_len).abs() < 1e-3,
+            "bone {child} stretched/collapsed: len={seg_len} expected={link_len}"
+        );
+    }
+
+    // Non-physics tip must hang downward under gravity rather than freezing sideways.
+    let tip_pos = state.world_position(4);
+    let dir = (tip_pos - root_pos).normalize();
+    let cos_angle = -dir.y;
+    assert!(
+        tip_pos.y < root_pos.y - 2.0 && cos_angle > 25.0_f32.to_radians().cos(),
+        "DynamicBonePos scarf did not hang downward: root={root_pos}, tip={tip_pos}, cos={cos_angle}"
+    );
+}

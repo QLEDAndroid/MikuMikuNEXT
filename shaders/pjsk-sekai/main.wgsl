@@ -56,6 +56,27 @@ fn safe_norm(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
+fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
+    let lc = raycast.light_view_proj * vec4<f32>(world_pos, 1.0);
+    if lc.w <= 1e-5 {
+        return 1.0;
+    }
+    let ndc = lc.xyz / lc.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0045;
+    let dref = ndc.z - bias;
+    let t = raycast.ground_color.w;
+    var vis = 0.0;
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, -t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, -t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, t), dref);
+    return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
+}
+
 fn boost_saturation(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
     let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     return clamp(mix(vec3<f32>(luma), rgb, amount), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -93,32 +114,46 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
     // Vivid anime saturation boost.
-    let albedo = boost_saturation(tex.rgb * material.diffuse.rgb, 1.38);
+    var albedo = boost_saturation(tex.rgb * material.diffuse.rgb, 1.38);
+    let env_mode = i32(material.ambient_env.w + 0.5);
+    var sphere_add = vec3<f32>(0.0);
+    if env_mode == 1 || env_mode == 2 {
+        let vn = safe_norm((camera.view * vec4<f32>(n, 0.0)).xyz);
+        let suv = clamp(vec2<f32>(vn.x * 0.5 + 0.5, -vn.y * 0.5 + 0.5), vec2<f32>(0.01), vec2<f32>(0.99));
+        let srgb = textureSample(sphere_tex, tex_sampler, suv).rgb;
+        if env_mode == 1 {
+            albedo = albedo * srgb;
+        } else {
+            sphere_add = srgb * 0.65;
+        }
+    }
 
     // UV2 shadow-hint modulation (defaults to 0 when UV2 is absent).
     let has_uv2 = abs(in.uv2.x) + abs(in.uv2.y) > 1e-4;
     let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.3, 0.3), has_uv2);
 
     // Clean vibrant lavender / cool-rose cel shadow band (never muddy grey).
-    let ndotl = dot(n, l) + uv2_bias;
+    let ndotl = dot(n, l) * sample_shadow(in.world_pos, n, l) + uv2_bias;
+    let ndoth = max(dot(n, h), 0.0);
     let cel = smoothstep(-0.02, 0.06, ndotl);
     let shadow_col = select(vec3<f32>(0.62, 0.50, 0.96), vec3<f32>(0.98, 0.64, 0.78), cls == 1);
     let lit_col = vec3<f32>(1.18, 1.22, 1.28);
-    let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.20), cls == 5);
+    let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
 
-    // Crisp bright hair highlight band.
-    let spec_cut = smoothstep(0.82, 0.85, max(dot(n, h), 0.0));
-    let spec = select(
+    // Crisp bright hair highlight band (tight corneal pinpoint on eyes).
+    let spec_cut = smoothstep(0.82, 0.85, ndoth);
+    let spec_base = select(
         vec3<f32>(0.92, 0.98, 1.0) * spec_cut * 0.35,
         vec3<f32>(0.78, 1.0, 1.0) * spec_cut * 1.15,
-        cls == 2 || cls == 5,
+        cls == 2,
     );
+    let spec = select(spec_base, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    // Clear glowing cyan-white rim light around silhouette.
+    // Clear glowing cyan-white rim light around silhouette (disabled on eyes).
     let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0));
-    let rim = vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.95;
+    let rim = select(vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.95, vec3<f32>(0.0), cls == 5);
 
-    let out_rgb = clamp((albedo * shade + spec + rim) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_rgb = clamp((albedo * shade + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(out_rgb, alpha);
 }
 

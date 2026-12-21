@@ -69,6 +69,30 @@ pub struct PmxPhysicsRig {
     joint_count: usize,
 }
 
+/// Returns skeleton bone indices in parent-before-child topological order.
+fn bone_topo_order(skeleton: &Skeleton) -> Vec<usize> {
+    let bones = skeleton.bones();
+    let n = bones.len();
+    let mut order = Vec::with_capacity(n);
+    let mut visited = vec![false; n];
+    fn visit(i: usize, bones: &[mmn_core::BoneDef], visited: &mut [bool], order: &mut Vec<usize>) {
+        if visited[i] {
+            return;
+        }
+        visited[i] = true;
+        if let Some(p) = bones[i].parent {
+            if p < bones.len() {
+                visit(p, bones, visited, order);
+            }
+        }
+        order.push(i);
+    }
+    for i in 0..n {
+        visit(i, bones, &mut visited, &mut order);
+    }
+    order
+}
+
 impl PmxPhysicsRig {
     /// Creates all PMX rigid bodies and 6-DOF spring joints in `world`.
     pub fn from_pmx(
@@ -280,15 +304,16 @@ impl PmxPhysicsRig {
         }
     }
 
-    /// Pushes kinematic body targets via `MoveKinematic` over `world.config().fixed_dt()`
-    /// and pins `DynamicBonePos` positions.
+        /// Pushes kinematic body targets via `MoveKinematic` over `world.config().fixed_dt()`.
     pub fn sync_before_physics(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
         let dt = world.config().fixed_dt();
         self.sync_before_physics_with_dt(world, state, dt);
     }
 
-    /// Pushes kinematic body targets via `MoveKinematic` over `dt_seconds`
-    /// and pins `DynamicBonePos` positions.
+    /// Pushes kinematic body targets via `MoveKinematic` over `dt_seconds`.
+    ///
+    /// Only `BodyMode::Kinematic` bodies are driven before stepping; `Dynamic` and
+    /// `DynamicBonePos` bodies evolve freely under gravity and joint constraints.
     pub fn sync_before_physics_with_dt(
         &self,
         world: &mut JoltPhysicsWorld,
@@ -297,95 +322,125 @@ impl PmxPhysicsRig {
     ) {
         let dt = dt_seconds.max(1e-4);
         for body in &self.bodies {
+            if body.mode != BodyMode::Kinematic {
+                continue;
+            }
             let Some(bone_idx) = body.bone_index else {
                 continue;
             };
             if bone_idx >= state.world_matrices.len() {
                 continue;
             }
-            match body.mode {
-                BodyMode::Kinematic => {
-                    let body_mmd_world = state.world_matrices[bone_idx] * body.body_in_bone;
-                    if !body_mmd_world.is_finite() {
-                        continue;
-                    }
-                    let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
-                    let target_pos = mmd_to_jolt_position(pos_mmd);
-                    let target_rot = mmd_quat_to_jolt(rot_mmd);
-                    let is_jump_cut =
-                        world
-                            .get_body_transform(body.handle)
-                            .is_ok_and(|(cur_pos, _)| {
-                                (target_pos - cur_pos).length() > 4.0 * MMD_TO_METERS
-                            });
-                    if is_jump_cut {
-                        let _ = world.reset_body_transform(body.handle, target_pos, target_rot);
-                    } else {
-                        let _ = world.move_kinematic(body.handle, target_pos, target_rot, dt);
-                    }
-                }
-                BodyMode::DynamicBonePos => {
-                    // Snap DynamicBonePos body position to its animated bone position each step
-                    // while preserving its current physics rotation so it can never drift downward.
-                    let expected_body_pos = (state.world_matrices[bone_idx] * body.body_in_bone)
-                        .w_axis
-                        .truncate();
-                    if !expected_body_pos.is_finite() {
-                        continue;
-                    }
-                    if let Ok((_, cur_rot)) = world.get_body_transform(body.handle) {
-                        let _ = world.set_body_transform(
-                            body.handle,
-                            mmd_to_jolt_position(expected_body_pos),
-                            cur_rot,
-                        );
-                    }
-                }
-                BodyMode::Dynamic => {}
+            let body_mmd_world = state.world_matrices[bone_idx] * body.body_in_bone;
+            if !body_mmd_world.is_finite() {
+                continue;
+            }
+            let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
+            let target_pos = mmd_to_jolt_position(pos_mmd);
+            let target_rot = mmd_quat_to_jolt(rot_mmd);
+            let is_jump_cut = world
+                .get_body_transform(body.handle)
+                .is_ok_and(|(cur_pos, _)| (target_pos - cur_pos).length() > 4.0 * MMD_TO_METERS);
+            if is_jump_cut {
+                let _ = world.reset_body_transform(body.handle, target_pos, target_rot);
+            } else {
+                let _ = world.move_kinematic(body.handle, target_pos, target_rot, dt);
             }
         }
     }
 
     /// Pulls dynamic rigid-body transforms from Jolt into `state` after stepping physics.
     ///
-    /// Preserves FK bone world translation for [`BodyMode::DynamicBonePos`] and guards
-    /// against non-finite transforms.
+    /// Walks bones in parent-before-child topological order. For [`BodyMode::DynamicBonePos`],
+    /// takes Jolt's world rotation and anchors world translation to the updated parent bone
+    /// (`parent_world * Mat4::from_translation(local_bind_offset)`), then propagates updated
+    /// world matrices to non-physics child bones so scarf/hair tips follow their physics parent.
     pub fn sync_after_physics(
         &self,
         world: &JoltPhysicsWorld,
         skeleton: &Skeleton,
         state: &mut SkeletonState,
     ) {
+        let bone_count = skeleton.len();
+        let mut bone_body: Vec<Option<&BoundRigidBody>> = vec![None; bone_count];
         for body in &self.bodies {
             if body.mode == BodyMode::Kinematic {
                 continue;
             }
-            let Some(bone_idx) = body.bone_index else {
-                continue;
-            };
-            if bone_idx >= state.world_matrices.len() || bone_idx >= skeleton.len() {
+            if let Some(bone_idx) = body.bone_index {
+                if bone_idx < bone_count {
+                    bone_body[bone_idx] = Some(body);
+                }
+            }
+        }
+
+        let bones = skeleton.bones();
+        let mut updated = vec![false; bone_count];
+        for bone_idx in bone_topo_order(skeleton) {
+            if bone_idx >= state.world_matrices.len() || bone_idx >= bone_count {
                 continue;
             }
 
-            let Ok((jolt_pos, jolt_rot)) = world.get_body_transform(body.handle) else {
-                continue;
-            };
-            let body_mmd_pos = jolt_to_mmd_position(jolt_pos);
-            let body_mmd_rot = jolt_quat_to_mmd(jolt_rot);
-            let mut bone_mmd_world =
-                Mat4::from_rotation_translation(body_mmd_rot, body_mmd_pos) * body.bone_in_body;
+            if let Some(body) = bone_body[bone_idx] {
+                let Ok((jolt_pos, jolt_rot)) = world.get_body_transform(body.handle) else {
+                    continue;
+                };
+                let body_mmd_pos = jolt_to_mmd_position(jolt_pos);
+                let body_mmd_rot = jolt_quat_to_mmd(jolt_rot);
+                let mut bone_mmd_world =
+                    Mat4::from_rotation_translation(body_mmd_rot, body_mmd_pos) * body.bone_in_body;
 
-            if body.mode == BodyMode::DynamicBonePos {
-                bone_mmd_world.w_axis = state.world_matrices[bone_idx].w_axis;
+                if body.mode == BodyMode::DynamicBonePos {
+                    if let Some(parent_idx) = bones[bone_idx].parent {
+                        if parent_idx < state.world_matrices.len() {
+                            let local_bind_offset =
+                                bones[bone_idx].bind_position - bones[parent_idx].bind_position;
+                            let anchored = state.world_matrices[parent_idx]
+                                * Mat4::from_translation(local_bind_offset);
+                            bone_mmd_world.w_axis = anchored.w_axis;
+                        }
+                    } else {
+                        bone_mmd_world.w_axis = state.world_matrices[bone_idx].w_axis;
+                    }
+                }
+
+                if !bone_mmd_world.is_finite() {
+                    continue;
+                }
+
+                state.world_matrices[bone_idx] = bone_mmd_world;
+                let bind_pos = bones[bone_idx].bind_position;
+                state.skin_matrices[bone_idx] = bone_mmd_world * Mat4::from_translation(-bind_pos);
+                updated[bone_idx] = true;
+            } else if let Some(parent_idx) = bones[bone_idx].parent {
+                if parent_idx < updated.len()
+                    && updated[parent_idx]
+                    && parent_idx < state.world_matrices.len()
+                {
+                    let local_bind_offset =
+                        bones[bone_idx].bind_position - bones[parent_idx].bind_position;
+                    let local_pos = state
+                        .local_translations
+                        .get(bone_idx)
+                        .copied()
+                        .unwrap_or(Vec3::ZERO);
+                    let local_rot = state
+                        .local_rotations
+                        .get(bone_idx)
+                        .copied()
+                        .unwrap_or(Quat::IDENTITY);
+                    let bone_mmd_world = state.world_matrices[parent_idx]
+                        * Mat4::from_rotation_translation(local_rot, local_bind_offset + local_pos);
+                    if !bone_mmd_world.is_finite() {
+                        continue;
+                    }
+                    state.world_matrices[bone_idx] = bone_mmd_world;
+                    let bind_pos = bones[bone_idx].bind_position;
+                    state.skin_matrices[bone_idx] =
+                        bone_mmd_world * Mat4::from_translation(-bind_pos);
+                    updated[bone_idx] = true;
+                }
             }
-
-            if !bone_mmd_world.is_finite() {
-                continue;
-            }
-
-            state.world_matrices[bone_idx] = bone_mmd_world;
-            let bind_pos = skeleton.bones()[bone_idx].bind_position;
-            state.skin_matrices[bone_idx] = bone_mmd_world * Mat4::from_translation(-bind_pos);
         }
     }
 }

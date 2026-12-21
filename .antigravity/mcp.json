@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "mikumikunext": {
-      "command": "cargo",
-      "args": ["run", "-q", "-p", "mmn-cli", "--", "mcp", "--transport", "stdio"],
+      "command": "./mmn.exe",
+      "args": ["mcp", "--transport", "stdio"],
       "env": {
         "RUST_LOG": "warn"
       }

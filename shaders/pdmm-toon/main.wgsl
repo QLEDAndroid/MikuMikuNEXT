@@ -56,7 +56,7 @@ fn safe_norm(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
-fn sample_shadow(world_pos: vec3<f32>) -> f32 {
+fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     let lc = raycast.light_view_proj * vec4<f32>(world_pos, 1.0);
     if lc.w <= 1e-5 {
         return 1.0;
@@ -66,8 +66,15 @@ fn sample_shadow(world_pos: vec3<f32>) -> f32 {
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
     }
-    let vis = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, ndc.z - raycast.sky_color.w);
-    return mix(1.0, vis, clamp(raycast.params.y * 0.9, 0.0, 1.0));
+    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0045;
+    let dref = ndc.z - bias;
+    let t = raycast.ground_color.w;
+    var vis = 0.0;
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, -t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, -t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, t), dref);
+    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, t), dref);
+    return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
 }
 
 @vertex
@@ -103,24 +110,41 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
     var albedo = clamp(tex.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let env_mode = i32(material.ambient_env.w + 0.5);
+    var sphere_add = vec3<f32>(0.0);
+    if env_mode == 1 || env_mode == 2 {
+        let vn = safe_norm((camera.view * vec4<f32>(n, 0.0)).xyz);
+        let suv = clamp(vec2<f32>(vn.x * 0.5 + 0.5, -vn.y * 0.5 + 0.5), vec2<f32>(0.01), vec2<f32>(0.99));
+        let srgb = textureSample(sphere_tex, tex_sampler, suv).rgb;
+        if env_mode == 1 {
+            albedo = albedo * srgb;
+        } else {
+            sphere_add = srgb * 0.65;
+        }
+    }
 
     // Hard-edged 2-band cel terminator (zero muddy grey).
-    let ndotl = dot(n, l) * sample_shadow(in.world_pos);
+    let ndotl = dot(n, l) * sample_shadow(in.world_pos, n, l);
+    let ndoth = max(dot(n, h), 0.0);
     let cel = smoothstep(0.08, 0.11, ndotl);
     let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.82, 0.46, 0.50), cls == 1);
     let lit_tint = vec3<f32>(1.18, 1.12, 1.00);
-    let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.10), cls == 5);
+    let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
-    // Bold flat anime specular cut.
-    let spec_cut = smoothstep(0.86, 0.875, max(dot(n, h), 0.0)) * cel;
-    let spec_strength = select(0.55, 0.95, cls == 2 || cls == 5 || cls == 6);
-    let spec = vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength;
+    // Bold flat anime specular cut (tight corneal pinpoint on eyes).
+    let spec_cut = smoothstep(0.86, 0.875, ndoth) * cel;
+    let spec_strength = select(0.55, 0.95, cls == 2 || cls == 6);
+    let spec = select(
+        vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength,
+        vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45,
+        cls == 5,
+    );
 
-    // Hard-cut cool cyan rim strip on shadow side.
+    // Hard-cut cool cyan rim strip on shadow side (disabled on eyes).
     let rim_mask = smoothstep(0.66, 0.69, 1.0 - max(dot(n, v), 0.0)) * (1.0 - cel * 0.5);
-    let rim = vec3<f32>(0.55, 0.88, 1.0) * rim_mask * 0.85;
+    let rim = select(vec3<f32>(0.55, 0.88, 1.0) * rim_mask * 0.85, vec3<f32>(0.0), cls == 5);
 
-    let lit = clamp((albedo * shade + spec + rim) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lit = clamp((albedo * shade + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(lit, alpha);
 }
 
