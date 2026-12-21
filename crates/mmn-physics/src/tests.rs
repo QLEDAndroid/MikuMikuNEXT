@@ -28,8 +28,8 @@ fn gravity_free_fall_produces_finite_downward_motion() {
     let (pos, rot) = world.get_body_transform(body).unwrap();
     assert!(pos.is_finite());
     assert!(rot.is_finite());
-    // Under -9.81 m/s^2 for 1s with 4.0 m/s terminal-velocity clamp, y drops from 5.0 to ~1.79m.
-    assert!(pos.y < 2.2, "expected sphere to fall, got y={}", pos.y);
+    // Under -9.81 m/s^2 for 1s, y drops significantly below 5.0m (rests near 0.2m on floor).
+    assert!(pos.y < 1.5, "expected sphere to fall, got y={}", pos.y);
 }
 
 #[test]

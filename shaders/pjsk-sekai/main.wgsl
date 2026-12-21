@@ -147,8 +147,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cel_skin = smoothstep(-0.22, 0.34, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
     let cloth_shadow = select(vec3<f32>(0.58, 0.56, 0.78), vec3<f32>(0.52, 0.58, 0.80), cls == 2);
-    let shadow_col = select(cloth_shadow, vec3<f32>(0.86, 0.69, 0.72), cls == 1);
-    let lit_col = select(vec3<f32>(0.92, 0.94, 0.97), vec3<f32>(0.94, 0.90, 0.89), cls == 1);
+    let shadow_col = select(cloth_shadow, vec3<f32>(0.82, 0.65, 0.68), cls == 1);
+    let lit_col = select(vec3<f32>(0.92, 0.94, 0.97), vec3<f32>(0.90, 0.86, 0.85), cls == 1);
     let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
 
     // Kajiya-Kay hair ring, soft satin tights sheen, sharper metal glint, corneal pinpoint on eyes.

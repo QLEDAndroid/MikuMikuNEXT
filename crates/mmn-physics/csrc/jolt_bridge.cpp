@@ -229,7 +229,7 @@ struct MmnJoltWorld {
             JPH::EMotionType::Static,
             Layers::NON_MOVING
         );
-        floor_settings.mFriction = 0.2f;
+        floor_settings.mFriction = 0.15f;
         floor_settings.mRestitution = 0.0f;
         floor_settings.mCollisionGroup = JPH::CollisionGroup(group_filter.GetPtr(), 0, 0);
         physics_system.GetBodyInterface().CreateAndAddBody(
@@ -326,7 +326,7 @@ bool mmn_jolt_world_add_body(
     settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 8.0f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
-    settings.mMaxLinearVelocity = 4.0f;
+    settings.mMaxLinearVelocity = 14.0f;
     settings.mMaxAngularVelocity = 5.0f;
     settings.mAllowSleeping = false;
 
@@ -446,11 +446,11 @@ bool mmn_jolt_world_add_joint_6dof(
         if (desc->rotation_spring[i] > 0.0f) {
             // Keep PMX angular restoring springs soft and well-damped relative to gravity
             // so hair/skirts drape calmly without whipping outward or curling upward on floors.
-            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.05f, 0.04f, 0.65f);
+            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.035f, 0.03f, 0.45f);
             settings.mMotorSettings[axis] = JPH::MotorSettings(
                 JPH::ESpringMode::FrequencyAndDamping,
                 freq,
-                0.85f
+                0.90f
             );
         }
     }
