@@ -66,7 +66,7 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
     }
-    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0025;
+    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0045;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;

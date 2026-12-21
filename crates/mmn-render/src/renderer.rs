@@ -228,7 +228,7 @@ impl MmdRenderer {
             color_format,
             Some(wgpu::Face::Back),
             sample_count,
-            None,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
         let toon_opaque_cull_none = create_render_pipeline(
@@ -242,7 +242,7 @@ impl MmdRenderer {
             color_format,
             None,
             sample_count,
-            None,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
         let toon_transparent_cull_back = create_render_pipeline(
@@ -447,7 +447,7 @@ impl MmdRenderer {
             color_format,
             Some(wgpu::Face::Back),
             sample_count,
-            None,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
         let raycast_opaque_cull_none = create_render_pipeline(
@@ -461,7 +461,7 @@ impl MmdRenderer {
             color_format,
             None,
             sample_count,
-            None,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
         let raycast_transparent_cull_back = create_render_pipeline(
@@ -537,7 +537,7 @@ impl MmdRenderer {
                     controller_uniforms.rim_strength,
                     controller_uniforms.exposure,
                 ],
-                sky_color: [0.62, 0.72, 0.88, 0.0018],
+                sky_color: [0.62, 0.72, 0.88, 0.0045],
                 ground_color: [0.24, 0.22, 0.26, 1.0 / shadow_res as f32],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -724,7 +724,7 @@ impl MmdRenderer {
             self.color_format,
             Some(wgpu::Face::Back),
             self.sample_count,
-            None,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
         self.raycast_opaque_cull_none = create_render_pipeline(
@@ -738,7 +738,7 @@ impl MmdRenderer {
             self.color_format,
             None,
             self.sample_count,
-            None,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
         self.raycast_transparent_cull_back = create_render_pipeline(
@@ -948,12 +948,17 @@ impl MmdRenderer {
                 ],
             });
 
+            let _ = diffuse_has_alpha;
             materials.push(GpuMaterial {
                 _uniform_buf: uniform_buf,
                 bind_group,
                 double_sided: mat.double_sided,
                 draw_edge: mat.draw_edge,
-                is_transparent: mat.is_transparent(diffuse_has_alpha),
+                // Match legacy MMD DX9 semantics: only truly translucent materials
+                // (`diffuse.a < 0.999`) disable depth writes; opaque-material RGBA
+                // atlases (e.g. skin/eye/hair sharing a sheet with blush/tears) write
+                // depth in draw order so parked overlays behind the face stay occluded.
+                is_transparent: mat.diffuse[3] < 0.999,
                 hidden: mat.diffuse[3] <= 0.001,
                 index_offset: clamped_offset,
                 index_count: clamped_count,
@@ -1023,7 +1028,7 @@ impl MmdRenderer {
                     cu.rim_strength,
                     cu.exposure,
                 ],
-                sky_color: [0.62, 0.72, 0.88, 0.0018],
+                sky_color: [0.62, 0.72, 0.88, 0.0045],
                 ground_color: [0.24, 0.22, 0.26, 1.0 / self.shadow_res as f32],
             };
             queue.write_buffer(&self.raycast_buf, 0, bytemuck::bytes_of(&ray_uniform));

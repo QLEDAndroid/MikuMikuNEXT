@@ -681,4 +681,90 @@ mod tests {
             "unexpected wgpu validation error across shader packs: {validation_err:?}"
         );
     }
+
+    #[test]
+    fn group_morph_expands_vertex_offsets_and_clamps_weights() {
+        use mmn_formats::pmx::{
+            PmxGlobals, PmxGroupMorphOffset, PmxHeader, PmxIndexSizes, PmxMorph, PmxMorphKind,
+            PmxTextEncoding, PmxVersion, PmxVertexMorphOffset,
+        };
+
+        let mut scene = RenderScene::placeholder_scene();
+        let pmx = PmxModel {
+            header: PmxHeader {
+                version: PmxVersion::V2_0,
+                globals: PmxGlobals {
+                    encoding: PmxTextEncoding::Utf16Le,
+                    extra_uvs: 0,
+                    index_sizes: PmxIndexSizes {
+                        vertex: 2,
+                        texture: 1,
+                        material: 1,
+                        bone: 1,
+                        morph: 1,
+                        rigid_body: 1,
+                    },
+                },
+                name_local: "test".into(),
+                name_universal: "test".into(),
+                comment_local: String::new(),
+                comment_universal: String::new(),
+            },
+            vertices: Vec::new(),
+            faces: Vec::new(),
+            textures: Vec::new(),
+            materials: Vec::new(),
+            bones: Vec::new(),
+            morphs: vec![
+                PmxMorph {
+                    name_local: "child".into(),
+                    name_universal: "child".into(),
+                    panel: 1,
+                    kind: PmxMorphKind::Vertex(vec![PmxVertexMorphOffset {
+                        vertex: 0,
+                        offset: [1.0, 2.0, 3.0],
+                    }]),
+                },
+                PmxMorph {
+                    name_local: "parent".into(),
+                    name_universal: "parent".into(),
+                    panel: 1,
+                    kind: PmxMorphKind::Group(vec![PmxGroupMorphOffset {
+                        morph: 0,
+                        weight: 0.5,
+                    }]),
+                },
+            ],
+            display_frames: Vec::new(),
+            rigid_bodies: Vec::new(),
+            joints: Vec::new(),
+            soft_bodies: Vec::new(),
+        };
+
+        // Out-of-range weight (2.0) clamps to 1.0; NaN clamps to 0.0.
+        scene.apply_vertex_morphs(&pmx, &[f32::NAN, 2.0]);
+        assert!((scene.morph_deltas[0][0] - 0.5).abs() < 1e-5);
+        assert!((scene.morph_deltas[0][1] - 1.0).abs() < 1e-5);
+        assert!((scene.morph_deltas[0][2] - 1.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn opaque_alpha_atlas_renders_with_depth_write_and_zero_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut scene = RenderScene::placeholder_scene();
+        scene.materials[0].diffuse[3] = 1.0;
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+        let img = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
+            .expect("render alpha-atlas opaque");
+        assert_eq!(img.dimensions(), (64, 64));
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error: {validation_err:?}"
+        );
+    }
 }

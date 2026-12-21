@@ -90,7 +90,7 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, normal: vec3<f32>, light_dir: vec3<f3
     }
 
     let slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0025;
+    let bias = raycast.sky_color.w + slope * 0.0045;
     let depth_ref = ndc.z - bias;
     let texel = raycast.ground_color.w;
 

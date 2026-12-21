@@ -106,6 +106,37 @@ enum Commands {
         #[command(subcommand)]
         command: ShaderCommands,
     },
+    /// Render a clean offline MP4 video (no QA HUD overlay) with optional camera & audio muxing
+    Render {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        motion: Option<PathBuf>,
+        #[arg(long)]
+        camera: Option<PathBuf>,
+        #[arg(long)]
+        audio: Option<PathBuf>,
+        /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
+        #[arg(long, default_value = "toon")]
+        shader: String,
+        /// Optional `.emd` per-model effect assignment file
+        #[arg(long)]
+        emd: Option<PathBuf>,
+        /// Optional `.mmnmat` TOML sidecar override file
+        #[arg(long)]
+        mmnmat: Option<PathBuf>,
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 720)]
+        height: u32,
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+        /// Total output frames (auto-detected from `--motion` VMD when omitted)
+        #[arg(long)]
+        frames: Option<u32>,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -307,6 +338,35 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
         },
+        Commands::Render {
+            model,
+            motion,
+            camera,
+            audio,
+            shader,
+            emd,
+            mmnmat,
+            width,
+            height,
+            fps,
+            frames,
+            out,
+        } => {
+            run_offline_render(
+                &model,
+                motion.as_deref(),
+                camera.as_deref(),
+                audio.as_deref(),
+                &shader,
+                emd.as_deref(),
+                mmnmat.as_deref(),
+                width,
+                height,
+                fps,
+                frames,
+                &out,
+            )?;
+        }
     }
     Ok(())
 }
@@ -508,6 +568,281 @@ fn build_pmd_skeleton(model: &pmd::PmdModel) -> Result<Skeleton> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn run_offline_render(
+    model_path: &std::path::Path,
+    motion_path: Option<&std::path::Path>,
+    camera_path: Option<&std::path::Path>,
+    audio_path: Option<&std::path::Path>,
+    shader_spec: &str,
+    emd_path: Option<&std::path::Path>,
+    mmnmat_path: Option<&std::path::Path>,
+    width: u32,
+    height: u32,
+    fps: u32,
+    frames_opt: Option<u32>,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    let fps = fps.max(1);
+    let model_bytes = std::fs::read(model_path)
+        .with_context(|| format!("failed to read model: {}", model_path.display()))?;
+    let ext = model_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+
+    let (pmx_opt, pmd_opt) = match ext.as_deref() {
+        Some("pmx") => (Some(pmx::parse(&model_bytes, &Limits::default())?), None),
+        Some("pmd") => (None, Some(pmd::parse(&model_bytes, &Limits::default())?)),
+        _ => match detect_magic(&model_bytes) {
+            MmdAssetKind::Pmx => (Some(pmx::parse(&model_bytes, &Limits::default())?), None),
+            MmdAssetKind::Pmd => (None, Some(pmd::parse(&model_bytes, &Limits::default())?)),
+            _ => bail!("unsupported model format: {}", model_path.display()),
+        },
+    };
+
+    let (skeleton, ik_chains, bone_names, mut render_scene) = if let Some(m) = &pmx_opt {
+        let skel = build_pmx_skeleton(m)?;
+        let chains = build_pmx_ik_chains(m);
+        let names: Vec<String> = m.bones.iter().map(|b| b.name_local.clone()).collect();
+        let state = skel.evaluate_fk(&vec![BonePose::default(); skel.len()], true)?;
+        let scene = RenderScene::from_pmx(m, &state, model_path.parent());
+        (skel, chains, names, scene)
+    } else if let Some(m) = &pmd_opt {
+        let skel = build_pmd_skeleton(m)?;
+        let names: Vec<String> = m.bones.iter().map(|b| b.name.clone()).collect();
+        let state = skel.evaluate_fk(&vec![BonePose::default(); skel.len()], true)?;
+        let scene = RenderScene::from_pmd(m, &state, model_path.parent());
+        (skel, Vec::new(), names, scene)
+    } else {
+        unreachable!()
+    };
+
+    if let Some(ep) = emd_path {
+        let doc = EmdDocument::load(ep)?;
+        render_scene.apply_emd(&doc, ep.parent());
+    }
+    if let Some(mp) = mmnmat_path {
+        let sidecar = MaterialSidecar::load_from_path(mp)?;
+        render_scene.apply_mmnmat(&sidecar);
+    }
+
+    let (tracks, morph_tracks, max_vmd_frame) = if let Some(mpath) = motion_path {
+        let vmd_bytes = std::fs::read(mpath)
+            .with_context(|| format!("failed to read VMD: {}", mpath.display()))?;
+        let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())?;
+        let max_f = vmd_model
+            .bone_frames
+            .iter()
+            .map(|k| k.frame)
+            .chain(vmd_model.morph_frames.iter().map(|k| k.frame))
+            .max()
+            .unwrap_or(0);
+        let btracks = build_vmd_tracks(&vmd_model);
+        let morph_lookup: HashMap<&str, usize> = pmx_opt
+            .as_ref()
+            .map(|m| {
+                m.morphs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, mf)| (mf.name_local.as_str(), i))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut mtracks: HashMap<usize, Vec<(u32, f32)>> = HashMap::new();
+        for kf in &vmd_model.morph_frames {
+            if let Some(&idx) = morph_lookup.get(kf.name.as_str()) {
+                mtracks.entry(idx).or_default().push((kf.frame, kf.weight));
+            }
+        }
+        for keys in mtracks.values_mut() {
+            keys.sort_by_key(|(f, _)| *f);
+        }
+        (btracks, mtracks, max_f)
+    } else {
+        (HashMap::new(), HashMap::new(), 0)
+    };
+
+    let mut cam_keys: Vec<vmd::VmdCameraKeyframe> = if let Some(cpath) = camera_path {
+        let cbytes = std::fs::read(cpath)
+            .with_context(|| format!("failed to read camera VMD: {}", cpath.display()))?;
+        let cmodel = vmd::parse(&cbytes, &Limits::default())?;
+        cmodel.camera_frames
+    } else {
+        Vec::new()
+    };
+    cam_keys.sort_by_key(|k| k.frame);
+
+    let total_frames = frames_opt.unwrap_or_else(|| {
+        if motion_path.is_some() {
+            ((max_vmd_frame as f64 + 1.0) * (fps as f64 / 30.0))
+                .ceil()
+                .max(1.0) as u32
+        } else {
+            1
+        }
+    });
+
+    let mut phys_world = JoltPhysicsWorld::new(PhysicsConfig {
+        fixed_timestep_hz: fps.max(60),
+        gravity_y: -9.81,
+        enable_soft_body: false,
+    })?;
+    let phys_rig = if let Some(m) = &pmx_opt {
+        if !m.rigid_bodies.is_empty() {
+            Some(PmxPhysicsRig::from_pmx(
+                &mut phys_world,
+                &m.rigid_bodies,
+                &m.joints,
+                &skeleton,
+            )?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut state = skeleton.evaluate_fk(&vec![BonePose::default(); skeleton.len()], true)?;
+    if let Some(rig) = &phys_rig {
+        rig.reset_to_pose(&mut phys_world, &state);
+    }
+
+    let ctx = RenderContext::new_headless()?;
+    let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    renderer
+        .apply_shader_spec(&ctx, shader_spec)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let gpu_scene = renderer.upload_scene(&ctx, &render_scene);
+    let aspect = width as f32 / height.max(1) as f32;
+    let default_cam =
+        OrbitCamera::frame_bounds(render_scene.bounds_min, render_scene.bounds_max, aspect);
+
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let res_str = format!("{width}x{height}");
+    let fps_str = fps.to_string();
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-s",
+        &res_str,
+        "-r",
+        &fps_str,
+        "-i",
+        "-",
+    ]);
+    if let Some(apath) = audio_path {
+        cmd.arg("-i").arg(apath);
+    }
+    cmd.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"]);
+    if audio_path.is_some() {
+        cmd.args(["-c:a", "aac", "-shortest"]);
+    }
+    let mut ffmpeg = cmd
+        .arg(out_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("failed to spawn ffmpeg for mmn render")?;
+
+    let morph_len = pmx_opt.as_ref().map_or(0, |m| m.morphs.len());
+    let mut morph_weights = vec![0.0_f32; morph_len];
+    let dt = 1.0 / fps as f32;
+
+    for frame_idx in 0..total_frames {
+        let vmd_frame = (frame_idx as f32 * (30.0 / fps as f32)).round() as u32;
+        let poses = sample_vmd_poses(&bone_names, &tracks, vmd_frame);
+        let include_after = phys_rig.is_none();
+        let _ = skeleton.evaluate_fk_into(&poses, &mut state, include_after);
+        solve_all_ik(&skeleton, &ik_chains, &mut state);
+        if let Some(rig) = &phys_rig {
+            rig.sync_before_physics_with_dt(&mut phys_world, &state, dt);
+            phys_world.step_with_collision_steps(dt, 2);
+            rig.sync_after_physics(&phys_world, &skeleton, &mut state);
+        }
+
+        render_scene.update_skeleton(&state);
+        if let Some(m) = &pmx_opt {
+            if !morph_tracks.is_empty() {
+                morph_weights.fill(0.0);
+                for (&midx, keys) in &morph_tracks {
+                    if keys.is_empty() || midx >= morph_weights.len() {
+                        continue;
+                    }
+                    let pos = keys.partition_point(|(f, _)| *f <= vmd_frame);
+                    morph_weights[midx] = if pos == 0 {
+                        keys[0].1
+                    } else if pos >= keys.len() {
+                        keys[keys.len() - 1].1
+                    } else {
+                        let (f0, w0) = keys[pos - 1];
+                        let (f1, w1) = keys[pos];
+                        if f1 <= f0 {
+                            w1
+                        } else {
+                            let t = (vmd_frame - f0) as f32 / (f1 - f0) as f32;
+                            w0 + (w1 - w0) * t
+                        }
+                    };
+                }
+                render_scene.apply_vertex_morphs(m, &morph_weights);
+            }
+        }
+        gpu_scene.update_pose(&ctx.queue, &render_scene);
+
+        let camera = if !cam_keys.is_empty() {
+            let pos = cam_keys.partition_point(|k| k.frame <= vmd_frame);
+            let k = if pos == 0 {
+                &cam_keys[0]
+            } else {
+                &cam_keys[pos.saturating_sub(1)]
+            };
+            OrbitCamera {
+                target: Vec3::from_array(k.target),
+                distance: k.distance.abs().max(1.0),
+                yaw: k.rotation[1],
+                pitch: k.rotation[0].clamp(-1.45, 1.45),
+                fov_y: k.fov_degrees.clamp(10.0, 120.0).to_radians(),
+                aspect,
+            }
+        } else {
+            default_cam
+        };
+
+        let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)?;
+        if let Some(stdin) = ffmpeg.stdin.as_mut() {
+            stdin
+                .write_all(img.as_raw())
+                .context("failed to pipe rendered frame to ffmpeg")?;
+        }
+    }
+
+    drop(ffmpeg.stdin.take());
+    let output = ffmpeg.wait_with_output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("ffmpeg render failed ({}): {}", output.status, stderr.trim());
+    }
+    println!(
+        "Rendered {} frames ({}x{} @ {} fps, shader={}) to {}",
+        total_frames,
+        width,
+        height,
+        fps,
+        shader_spec,
+        out_path.display()
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_qa(
     model_path: &std::path::Path,
     motion_path: Option<&std::path::Path>,
@@ -675,8 +1010,12 @@ fn run_qa(
 
         let t2 = Instant::now();
         if let Some(rig) = &phys_rig {
-            rig.sync_before_physics_with_dt(&mut phys_world, &state, 1.0 / 30.0);
-            phys_world.step_with_collision_steps(1.0 / 30.0, 2);
+            // Substep at 60 Hz (2x per 30 fps VMD frame) to prevent locked-joint stretch spikes on fast spins.
+            let sub_dt = 1.0 / 60.0;
+            for _ in 0..2 {
+                rig.sync_before_physics_with_dt(&mut phys_world, &state, sub_dt);
+                phys_world.step_with_collision_steps(sub_dt, 2);
+            }
             rig.sync_after_physics(&phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
         }

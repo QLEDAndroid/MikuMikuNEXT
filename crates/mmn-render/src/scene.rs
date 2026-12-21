@@ -393,19 +393,16 @@ impl RenderScene {
 
     pub fn apply_vertex_morphs(&mut self, model: &PmxModel, weights: &[f32]) {
         self.morph_deltas.fill([0.0; 4]);
-        for (morph, &weight) in model.morphs.iter().zip(weights.iter()) {
-            if weight.abs() <= 1e-6 {
+        for (morph, &raw_weight) in model.morphs.iter().zip(weights.iter()) {
+            let weight = if raw_weight.is_finite() {
+                raw_weight.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if weight <= 1e-6 {
                 continue;
             }
-            if let PmxMorphKind::Vertex(offsets) = &morph.kind {
-                for off in offsets {
-                    if let Some(slot) = self.morph_deltas.get_mut(off.vertex as usize) {
-                        slot[0] += off.offset[0] * weight;
-                        slot[1] += off.offset[1] * weight;
-                        slot[2] += off.offset[2] * weight;
-                    }
-                }
-            }
+            accumulate_morph_recursive(model, morph, weight, 0, &mut self.morph_deltas);
         }
     }
 
@@ -515,6 +512,48 @@ fn split_pmd_texture(
         } else {
             (resolve(raw), None, 0)
         }
+    }
+}
+
+fn accumulate_morph_recursive(
+    model: &PmxModel,
+    morph: &mmn_formats::pmx::PmxMorph,
+    weight: f32,
+    depth: u8,
+    deltas: &mut [[f32; 4]],
+) {
+    if depth > 4 || !weight.is_finite() || weight.abs() <= 1e-6 {
+        return;
+    }
+    match &morph.kind {
+        PmxMorphKind::Vertex(offsets) => {
+            for off in offsets {
+                if !off.offset[0].is_finite()
+                    || !off.offset[1].is_finite()
+                    || !off.offset[2].is_finite()
+                {
+                    continue;
+                }
+                if let Some(slot) = deltas.get_mut(off.vertex as usize) {
+                    slot[0] += off.offset[0] * weight;
+                    slot[1] += off.offset[1] * weight;
+                    slot[2] += off.offset[2] * weight;
+                }
+            }
+        }
+        PmxMorphKind::Group(children) => {
+            for child in children {
+                let cw = if child.weight.is_finite() {
+                    child.weight
+                } else {
+                    0.0
+                };
+                if let Some(target) = model.morphs.get(child.morph as usize) {
+                    accumulate_morph_recursive(model, target, weight * cw, depth + 1, deltas);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
