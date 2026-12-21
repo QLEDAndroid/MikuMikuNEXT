@@ -11,7 +11,7 @@ use mmn_core::{
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
-use mmn_render::{wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene};
+use mmn_render::{wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene, ShaderMode};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -31,6 +31,9 @@ struct Args {
     /// Enable live 60 Hz Jolt physics (default: true for PMX models)
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     physics: bool,
+    /// Shading pipeline: `toon` (fast baseline) or `raycast` (built-in PBR/NPR)
+    #[arg(long, default_value = "toon")]
+    shader: ShaderMode,
 }
 
 struct GpuViewport {
@@ -76,6 +79,7 @@ struct App {
     poses_buf: Vec<BonePose>,
     morph_weights_buf: Vec<f32>,
     physics_enabled: bool,
+    shader_mode: ShaderMode,
     playing: bool,
     current_frame: f32,
     last_tick: Option<Instant>,
@@ -93,7 +97,12 @@ struct App {
 }
 
 impl App {
-    fn new(loaded: LoadedModel, motion: Option<IndexedMotion>, physics_enabled: bool) -> Self {
+    fn new(
+        loaded: LoadedModel,
+        motion: Option<IndexedMotion>,
+        physics_enabled: bool,
+        shader_mode: ShaderMode,
+    ) -> Self {
         let aspect = 1280.0 / 720.0;
         let camera = if loaded.has_model {
             OrbitCamera {
@@ -118,6 +127,7 @@ impl App {
             poses_buf: vec![BonePose::default(); bone_len],
             morph_weights_buf: vec![0.0; morph_len],
             physics_enabled,
+            shader_mode,
             playing,
             current_frame: 0.0,
             last_tick: None,
@@ -269,7 +279,7 @@ impl ApplicationHandler for App {
             };
 
         eprintln!("GPU adapter: {}", ctx.adapter_summary());
-        let renderer = MmdRenderer::new(&ctx, config.format);
+        let renderer = MmdRenderer::new(&ctx, config.format).with_shader_mode(self.shader_mode);
         let gpu_scene = renderer.upload_scene(&ctx, &self.scene);
         let msaa_view = create_msaa_view(
             &ctx.device,
@@ -832,7 +842,7 @@ fn main() -> Result<()> {
     let loaded = load_model(args.model.as_deref(), args.physics)?;
     let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
     let event_loop = EventLoop::new()?;
-    let mut app = App::new(loaded, motion, args.physics);
+    let mut app = App::new(loaded, motion, args.physics, args.shader);
     event_loop.run_app(&mut app)?;
     Ok(())
 }

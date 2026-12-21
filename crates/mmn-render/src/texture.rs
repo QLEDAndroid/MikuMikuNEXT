@@ -109,9 +109,15 @@ pub fn decode_texture_bytes(
         "dds" => Ok(AnimatedTexture::single(decode_dds(bytes)?)),
         "gif" => decode_gif(bytes),
         other => {
+            let patched_tga = if other == "tga" {
+                fix_tga_alpha_descriptor(bytes)
+            } else {
+                None
+            };
+            let decode_slice = patched_tga.as_deref().unwrap_or(bytes);
             let img = match image::ImageFormat::from_extension(other) {
-                Some(fmt) => image::load_from_memory_with_format(bytes, fmt)?,
-                None => image::load_from_memory(bytes)?,
+                Some(fmt) => image::load_from_memory_with_format(decode_slice, fmt)?,
+                None => image::load_from_memory(decode_slice)?,
             }
             .to_rgba8();
             let (width, height) = img.dimensions();
@@ -127,6 +133,105 @@ pub fn decode_texture_bytes(
                 has_alpha,
             }))
         }
+    }
+}
+
+/// Legacy MMD/DirectX 32-bpp TGAs (e.g. `Miku_EyeDetail_D.tga`) often store real
+/// straight alpha bytes while leaving `image_descriptor & 0x0F == 0`.
+/// Returns a patched copy with `alpha_bits = 8` when non-trivial alpha is detected.
+fn fix_tga_alpha_descriptor(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 18 {
+        return None;
+    }
+    let id_len = bytes[0] as usize;
+    let color_map_type = bytes[1];
+    let image_type = bytes[2];
+    let width = u16::from_le_bytes([bytes[12], bytes[13]]) as usize;
+    let height = u16::from_le_bytes([bytes[14], bytes[15]]) as usize;
+    let bpp = bytes[16];
+    let desc = bytes[17];
+
+    if color_map_type != 0 || bpp != 32 || (desc & 0x0F) != 0 || width == 0 || height == 0 {
+        return None;
+    }
+    let pixel_offset = 18usize.checked_add(id_len)?;
+    if pixel_offset >= bytes.len() {
+        return None;
+    }
+    let pixel_count = width.checked_mul(height)?;
+    let has_real_alpha = match image_type {
+        // Uncompressed true-color (BGRA).
+        2 => {
+            let byte_len = pixel_count.checked_mul(4)?;
+            let end = pixel_offset.checked_add(byte_len)?;
+            let px = bytes.get(pixel_offset..end)?;
+            let mut saw_lt_255 = false;
+            let mut saw_gt_0 = false;
+            for chunk in px.as_chunks::<4>().0 {
+                let a = chunk[3];
+                if a < 255 {
+                    saw_lt_255 = true;
+                }
+                if a > 0 {
+                    saw_gt_0 = true;
+                }
+                if saw_lt_255 && saw_gt_0 {
+                    break;
+                }
+            }
+            saw_lt_255 && saw_gt_0
+        }
+        // RLE-compressed true-color (BGRA).
+        10 => {
+            let mut pos = pixel_offset;
+            let mut done = 0usize;
+            let mut saw_lt_255 = false;
+            let mut saw_gt_0 = false;
+            while done < pixel_count && pos < bytes.len() {
+                let pkt = bytes[pos];
+                pos += 1;
+                let count = (pkt & 0x7F) as usize + 1;
+                if (pkt & 0x80) != 0 {
+                    let a = *bytes.get(pos.checked_add(3)?)?;
+                    pos = pos.checked_add(4)?;
+                    if a < 255 {
+                        saw_lt_255 = true;
+                    }
+                    if a > 0 {
+                        saw_gt_0 = true;
+                    }
+                    done = done.saturating_add(count);
+                } else {
+                    for _ in 0..count {
+                        let a = *bytes.get(pos.checked_add(3)?)?;
+                        pos = pos.checked_add(4)?;
+                        if a < 255 {
+                            saw_lt_255 = true;
+                        }
+                        if a > 0 {
+                            saw_gt_0 = true;
+                        }
+                        done = done.saturating_add(1);
+                        if done >= pixel_count {
+                            break;
+                        }
+                    }
+                }
+                if saw_lt_255 && saw_gt_0 {
+                    break;
+                }
+            }
+            saw_lt_255 && saw_gt_0
+        }
+        _ => false,
+    };
+
+    if has_real_alpha {
+        let mut out = bytes.to_vec();
+        out[17] = (desc & 0xF0) | 0x08;
+        Some(out)
+    } else {
+        None
     }
 }
 
@@ -461,5 +566,32 @@ mod tests {
         assert_eq!(anim.frame_index_at(299), 1);
         assert_eq!(anim.frame_index_at(300), 2);
         assert_eq!(anim.frame_index_at(450), 0);
+    }
+
+    #[test]
+    fn tga_32bpp_with_zero_descriptor_preserves_real_alpha() {
+        // 2x2 uncompressed 32-bpp BGRA TGA with image_descriptor = 0x00.
+        let mut tga = vec![0u8; 18 + 16];
+        tga[2] = 2; // uncompressed true-color
+        tga[12..14].copy_from_slice(&2u16.to_le_bytes());
+        tga[14..16].copy_from_slice(&2u16.to_le_bytes());
+        tga[16] = 32; // 32 bpp
+        tga[17] = 0x00; // alpha_bits = 0 (legacy quirk)
+        // Bottom-to-top BGRA pixels:
+        let pixels: [u8; 16] = [
+            254, 254, 254, 0, // transparent white
+            254, 254, 254, 242, // semi-opaque highlight
+            254, 254, 254, 0, // transparent white
+            254, 254, 254, 255, // opaque white
+        ];
+        tga[18..].copy_from_slice(&pixels);
+
+        let anim = decode_texture_bytes(&tga, "tga").expect("decode tga");
+        let frame = anim.frame_at(0);
+        assert!(frame.has_alpha, "real alpha bytes must be preserved");
+        let alphas: Vec<u8> = frame.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        assert!(alphas.contains(&0));
+        assert!(alphas.contains(&242));
+        assert!(alphas.contains(&255));
     }
 }

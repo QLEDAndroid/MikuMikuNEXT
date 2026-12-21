@@ -3,12 +3,14 @@
 
 pub mod camera;
 pub mod context;
+pub mod mme_adapter;
 pub mod renderer;
 pub mod scene;
 pub mod shader_pack;
 pub mod texture;
 
 use std::path::Path;
+use std::str::FromStr;
 
 use image::RgbaImage;
 use mmn_core::SkeletonState;
@@ -20,6 +22,11 @@ pub use camera::OrbitCamera;
 pub use context::{RenderContext, RenderError};
 pub use glam;
 pub use image;
+pub use mme_adapter::{
+    bind_controller_morphs, classify_material_name, extract_fx_params, ControllerUniforms,
+    EmdDocument, EmmDocument, FxExtractedParams, FxFormat, MaterialOverride, MaterialSidecar,
+    MmeAdapterError,
+};
 pub use pollster;
 pub use renderer::{GpuScene, MmdRenderer};
 pub use scene::{partition_material_draws, BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
@@ -32,6 +39,40 @@ pub use texture::{
     AnimatedTexture, DecodedTexture, TextureDecodeError,
 };
 pub use wgpu;
+
+/// Active viewport / snapshot shading pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShaderMode {
+    /// Fast anime toon baseline pipeline.
+    #[default]
+    Toon,
+    /// Built-in Lite Raycast PBR + anime/NPR hybrid pipeline (ADR-006, ADR-011).
+    Raycast,
+}
+
+impl FromStr for ShaderMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "toon" => Ok(Self::Toon),
+            "raycast" => Ok(Self::Raycast),
+            other => Err(format!(
+                "invalid shader mode '{other}' (expected 'toon' or 'raycast')"
+            )),
+        }
+    }
+}
+
+impl ShaderMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Toon => "toon",
+            Self::Raycast => "raycast",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToneMapMode {
@@ -55,6 +96,26 @@ pub struct RaycastSettings {
 
 impl Default for RaycastSettings {
     fn default() -> Self {
+        Self::lite_default()
+    }
+}
+
+impl RaycastSettings {
+    /// Lightweight default tuned for low-end PCs and integrated GPUs (ADR-011).
+    pub fn lite_default() -> Self {
+        Self {
+            shadow_cascade_res: 1024,
+            ssao_enabled: false,
+            ssr_enabled: false,
+            volumetric_fog_enabled: false,
+            bloom_intensity: 0.2,
+            exposure: 1.05,
+            tonemap: ToneMapMode::Aces,
+        }
+    }
+
+    /// Higher-quality offline export preset.
+    pub fn high_preset() -> Self {
         Self {
             shadow_cascade_res: 2048,
             ssao_enabled: true,
@@ -73,8 +134,19 @@ pub fn render_scene_snapshot(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage, RenderError> {
+    render_scene_snapshot_with_mode(scene, width, height, ShaderMode::Toon)
+}
+
+/// Renders a single headless PNG snapshot of a pre-built `RenderScene` with a chosen shader mode.
+pub fn render_scene_snapshot_with_mode(
+    scene: &RenderScene,
+    width: u32,
+    height: u32,
+    shader_mode: ShaderMode,
+) -> Result<RgbaImage, RenderError> {
     let ctx = RenderContext::new_headless()?;
-    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb)
+        .with_shader_mode(shader_mode);
     let gpu_scene = renderer.upload_scene(&ctx, scene);
     let camera = OrbitCamera::frame_bounds(
         scene.bounds_min,
@@ -92,8 +164,20 @@ pub fn render_pmx_snapshot(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage, RenderError> {
+    render_pmx_snapshot_with_mode(model, skeleton, base_dir, width, height, ShaderMode::Toon)
+}
+
+/// Renders a single headless PNG snapshot of a PMX model with a chosen shader mode.
+pub fn render_pmx_snapshot_with_mode(
+    model: &PmxModel,
+    skeleton: &SkeletonState,
+    base_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+    shader_mode: ShaderMode,
+) -> Result<RgbaImage, RenderError> {
     let scene = RenderScene::from_pmx(model, skeleton, base_dir);
-    render_scene_snapshot(&scene, width, height)
+    render_scene_snapshot_with_mode(&scene, width, height, shader_mode)
 }
 
 /// Renders a single headless PNG snapshot of a PMD model framed by an orbit camera.
@@ -104,8 +188,20 @@ pub fn render_pmd_snapshot(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage, RenderError> {
+    render_pmd_snapshot_with_mode(model, skeleton, base_dir, width, height, ShaderMode::Toon)
+}
+
+/// Renders a single headless PNG snapshot of a PMD model with a chosen shader mode.
+pub fn render_pmd_snapshot_with_mode(
+    model: &PmdModel,
+    skeleton: &SkeletonState,
+    base_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+    shader_mode: ShaderMode,
+) -> Result<RgbaImage, RenderError> {
     let scene = RenderScene::from_pmd(model, skeleton, base_dir);
-    render_scene_snapshot(&scene, width, height)
+    render_scene_snapshot_with_mode(&scene, width, height, shader_mode)
 }
 
 #[cfg(test)]
@@ -428,5 +524,110 @@ mod tests {
         let (opaque, transparent) = partition_material_draws(&materials, &tex_has_alpha);
         assert_eq!(opaque, vec![0, 3]);
         assert_eq!(transparent, vec![1, 2]);
+    }
+
+    #[test]
+    fn headless_raycast_renders_png_without_validation_errors() {
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb)
+            .with_shader_mode(ShaderMode::Raycast);
+
+        let vertices = vec![
+            BaseVertex {
+                pos_edge: [-1.0, -1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [0.0, 1.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [-1.0, 1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [0.0, 0.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [1.0, 1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [1.0, 0.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+            BaseVertex {
+                pos_edge: [1.0, -1.0, 0.0, 1.0],
+                normal_pad: [0.0, 0.0, -1.0, 0.0],
+                uv_pad: [1.0, 1.0, 0.0, 0.0],
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            },
+        ];
+
+        let scene = RenderScene {
+            vertices,
+            indices: vec![0, 1, 2, 0, 2, 3],
+            materials: vec![
+                RenderMaterial {
+                    diffuse: [0.25, 0.78, 0.82, 1.0],
+                    specular: [0.4, 0.4, 0.4],
+                    specularity: 24.0,
+                    ambient: [0.35, 0.35, 0.4],
+                    edge_color: [0.0, 0.0, 0.0, 1.0],
+                    edge_scale: 1.0,
+                    double_sided: true,
+                    draw_edge: true,
+                    index_offset: 0,
+                    index_count: 6,
+                    texture_path: None,
+                    toon_path: None,
+                    internal_toon: None,
+                    sphere_path: None,
+                    environment_mode: 0,
+                },
+                // Zero-alpha hidden expression material must be skipped cleanly.
+                RenderMaterial {
+                    diffuse: [1.0, 0.0, 0.0, 0.0],
+                    specular: [0.0; 3],
+                    specularity: 1.0,
+                    ambient: [0.0; 3],
+                    edge_color: [0.0; 4],
+                    edge_scale: 0.0,
+                    double_sided: true,
+                    draw_edge: false,
+                    index_offset: 0,
+                    index_count: 6,
+                    texture_path: None,
+                    toon_path: None,
+                    internal_toon: None,
+                    sphere_path: None,
+                    environment_mode: 0,
+                },
+            ],
+            bone_matrices: vec![Mat4::IDENTITY.to_cols_array_2d()],
+            morph_deltas: vec![[0.0; 4]; 4],
+            bounds_min: Vec3::new(-1.0, -1.0, 0.0),
+            bounds_max: Vec3::new(1.0, 1.0, 0.0),
+        };
+
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+        let img = renderer
+            .render_to_image(&ctx, &gpu_scene, &camera, 128, 128)
+            .expect("raycast render_to_image");
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error in Raycast mode: {validation_err:?}"
+        );
+
+        let center = img.get_pixel(64, 64).0;
+        let corner = img.get_pixel(0, 0).0;
+        assert_ne!(
+            center, corner,
+            "expected Raycast quad at center ({center:?}) to differ from background ({corner:?})"
+        );
     }
 }

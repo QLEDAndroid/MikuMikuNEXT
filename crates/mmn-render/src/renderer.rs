@@ -8,7 +8,9 @@ use wgpu::util::DeviceExt;
 
 use crate::camera::OrbitCamera;
 use crate::context::{RenderContext, RenderError};
+use crate::mme_adapter::ControllerUniforms;
 use crate::scene::{BaseVertex, RenderScene, SkinnedVertex};
+use crate::{RaycastSettings, ShaderMode};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -21,12 +23,22 @@ struct CameraUniform {
     light_dir_pad: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct RaycastUniform {
+    light_view_proj: [[f32; 4]; 4],
+    params: [f32; 4],
+    sky_color: [f32; 4],
+    ground_color: [f32; 4],
+}
+
 pub struct GpuMaterial {
     _uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     double_sided: bool,
     draw_edge: bool,
     is_transparent: bool,
+    hidden: bool,
     index_offset: u32,
     index_count: u32,
 }
@@ -84,13 +96,25 @@ pub struct MmdRenderer {
     toon_transparent_cull_back: wgpu::RenderPipeline,
     toon_transparent_cull_none: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
+    raycast_shadow_pipeline: wgpu::RenderPipeline,
+    raycast_opaque_cull_back: wgpu::RenderPipeline,
+    raycast_opaque_cull_none: wgpu::RenderPipeline,
+    raycast_transparent_cull_back: wgpu::RenderPipeline,
+    raycast_transparent_cull_none: wgpu::RenderPipeline,
+    raycast_edge_pipeline: wgpu::RenderPipeline,
     material_bgl: wgpu::BindGroupLayout,
     camera_buf: wgpu::Buffer,
     camera_bg: wgpu::BindGroup,
+    raycast_buf: wgpu::Buffer,
+    raycast_bg: wgpu::BindGroup,
+    shadow_view: wgpu::TextureView,
+    shadow_res: u32,
     default_white_view: wgpu::TextureView,
     default_toon_view: wgpu::TextureView,
     default_black_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
+    pub shader_mode: ShaderMode,
+    pub controller_uniforms: ControllerUniforms,
     pub color_format: wgpu::TextureFormat,
     pub sample_count: u32,
 }
@@ -252,6 +276,193 @@ impl MmdRenderer {
             &toon_shader,
             "vs_edge",
             "fs_edge",
+            vertex_layout.clone(),
+            color_format,
+            Some(wgpu::Face::Front),
+            sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            true,
+        );
+
+        let raycast_settings = RaycastSettings::lite_default();
+        let shadow_res = raycast_settings.shadow_cascade_res.clamp(256, 4096);
+        let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-shadow-map"),
+            size: wgpu::Extent3d {
+                width: shadow_res,
+                height: shadow_res,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mmn-shadow-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+
+        let raycast_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-raycast-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+
+        let raycast_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mmn-raycast-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/raycast.wgsl").into()),
+        });
+        let raycast_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mmn-raycast-layout"),
+            bind_group_layouts: &[&raycast_bgl, &material_bgl],
+            push_constant_ranges: &[],
+        });
+
+        let raycast_shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mmn-raycast-shadow"),
+            layout: Some(&raycast_layout),
+            vertex: wgpu::VertexState {
+                module: &raycast_shader,
+                entry_point: Some("vs_shadow"),
+                buffers: &[vertex_layout.clone()],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Cw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 1.5,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let raycast_opaque_cull_back = create_render_pipeline(
+            device,
+            "mmn-raycast-opaque-cull-back",
+            &raycast_layout,
+            &raycast_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            Some(wgpu::Face::Back),
+            sample_count,
+            None,
+            true,
+        );
+        let raycast_opaque_cull_none = create_render_pipeline(
+            device,
+            "mmn-raycast-opaque-cull-none",
+            &raycast_layout,
+            &raycast_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            None,
+            sample_count,
+            None,
+            true,
+        );
+        let raycast_transparent_cull_back = create_render_pipeline(
+            device,
+            "mmn-raycast-transparent-cull-back",
+            &raycast_layout,
+            &raycast_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            Some(wgpu::Face::Back),
+            sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        let raycast_transparent_cull_none = create_render_pipeline(
+            device,
+            "mmn-raycast-transparent-cull-none",
+            &raycast_layout,
+            &raycast_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            None,
+            sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        let raycast_edge_pipeline = create_render_pipeline(
+            device,
+            "mmn-raycast-edge",
+            &raycast_layout,
+            &raycast_shader,
+            "vs_edge",
+            "fs_edge",
             vertex_layout,
             color_format,
             Some(wgpu::Face::Front),
@@ -279,6 +490,45 @@ impl MmdRenderer {
             }],
         });
 
+        let controller_uniforms = ControllerUniforms::default();
+        let raycast_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-raycast-buf"),
+            contents: bytemuck::bytes_of(&RaycastUniform {
+                light_view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
+                params: [
+                    controller_uniforms.light_intensity,
+                    controller_uniforms.shadow_strength,
+                    controller_uniforms.rim_strength,
+                    controller_uniforms.exposure,
+                ],
+                sky_color: [0.62, 0.72, 0.88, 0.0018],
+                ground_color: [0.24, 0.22, 0.26, 1.0 / shadow_res as f32],
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let raycast_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-raycast-bg"),
+            layout: &raycast_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: raycast_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+
         let default_white_view = create_solid_texture(device, queue, [255, 255, 255, 255]);
         let default_black_view = create_solid_texture(device, queue, [0, 0, 0, 255]);
         let default_toon_view = create_default_toon_texture(device, queue);
@@ -302,16 +552,42 @@ impl MmdRenderer {
             toon_transparent_cull_back,
             toon_transparent_cull_none,
             edge_pipeline,
+            raycast_shadow_pipeline,
+            raycast_opaque_cull_back,
+            raycast_opaque_cull_none,
+            raycast_transparent_cull_back,
+            raycast_transparent_cull_none,
+            raycast_edge_pipeline,
             material_bgl,
             camera_buf,
             camera_bg,
+            raycast_buf,
+            raycast_bg,
+            shadow_view,
+            shadow_res,
             default_white_view,
             default_toon_view,
             default_black_view,
             sampler,
+            shader_mode: ShaderMode::Toon,
+            controller_uniforms,
             color_format,
             sample_count,
         }
+    }
+
+    /// Selects the active rendering pipeline (`Toon` fast baseline or built-in `Raycast`).
+    pub fn with_shader_mode(mut self, mode: ShaderMode) -> Self {
+        self.shader_mode = mode;
+        self
+    }
+
+    pub fn set_shader_mode(&mut self, mode: ShaderMode) {
+        self.shader_mode = mode;
+    }
+
+    pub fn set_controller_uniforms(&mut self, uniforms: ControllerUniforms) {
+        self.controller_uniforms = uniforms;
     }
 
     pub fn upload_scene(&self, ctx: &RenderContext, scene: &RenderScene) -> GpuScene {
@@ -458,6 +734,7 @@ impl MmdRenderer {
                 double_sided: mat.double_sided,
                 draw_edge: mat.draw_edge,
                 is_transparent: mat.is_transparent(diffuse_has_alpha),
+                hidden: mat.diffuse[3] <= 0.001,
                 index_offset: clamped_offset,
                 index_count: clamped_count,
             });
@@ -508,13 +785,73 @@ impl MmdRenderer {
             cpass.dispatch_workgroups(scene.vertex_count.div_ceil(64), 1, 1);
         }
 
+        let is_raycast = self.shader_mode == ShaderMode::Raycast;
+        if is_raycast {
+            let target = camera.target;
+            let radius = (camera.distance * 0.65).clamp(12.0, 48.0);
+            let light_pos = target - light_dir * (radius * 1.6);
+            let light_view = glam::Mat4::look_at_lh(light_pos, target, Vec3::Y);
+            let light_proj =
+                glam::Mat4::orthographic_lh(-radius, radius, -radius, radius, 0.5, radius * 4.0);
+            let light_vp = light_proj * light_view;
+            let cu = self.controller_uniforms;
+            let ray_uniform = RaycastUniform {
+                light_view_proj: light_vp.to_cols_array_2d(),
+                params: [
+                    cu.light_intensity,
+                    cu.shadow_strength,
+                    cu.rim_strength,
+                    cu.exposure,
+                ],
+                sky_color: [0.62, 0.72, 0.88, 0.0018],
+                ground_color: [0.24, 0.22, 0.26, 1.0 / self.shadow_res as f32],
+            };
+            queue.write_buffer(&self.raycast_buf, 0, bytemuck::bytes_of(&ray_uniform));
+
+            let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mmn-raycast-shadow-pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            if scene.vertex_count > 0 && scene.index_count > 0 {
+                spass.set_pipeline(&self.raycast_shadow_pipeline);
+                spass.set_bind_group(0, &self.raycast_bg, &[]);
+                spass.set_vertex_buffer(0, scene.skinned_vertex_buf.slice(..));
+                spass.set_index_buffer(scene.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                for mat in &scene.materials {
+                    if mat.hidden || mat.is_transparent || mat.index_count == 0 {
+                        continue;
+                    }
+                    spass.set_bind_group(1, &mat.bind_group, &[]);
+                    spass.draw_indexed(
+                        mat.index_offset..(mat.index_offset + mat.index_count),
+                        0,
+                        0..1,
+                    );
+                }
+            }
+        }
+
         let (attachment_view, resolve_target) = match msaa_view {
             Some(msaa) if self.sample_count > 1 => (msaa, Some(color_view)),
             _ => (color_view, None),
         };
 
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mmn-toon-render-pass"),
+            label: Some(if is_raycast {
+                "mmn-raycast-render-pass"
+            } else {
+                "mmn-toon-render-pass"
+            }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: attachment_view,
                 resolve_target,
@@ -542,19 +879,25 @@ impl MmdRenderer {
         });
 
         if scene.vertex_count > 0 && scene.index_count > 0 {
-            rpass.set_bind_group(0, &self.camera_bg, &[]);
+            let group0 = if is_raycast {
+                &self.raycast_bg
+            } else {
+                &self.camera_bg
+            };
+            rpass.set_bind_group(0, group0, &[]);
             rpass.set_vertex_buffer(0, scene.skinned_vertex_buf.slice(..));
             rpass.set_index_buffer(scene.index_buf.slice(..), wgpu::IndexFormat::Uint32);
 
             // 1. Opaque pass (depth write ON, blend OFF), preserving MMD draw order.
             for mat in &scene.materials {
-                if mat.is_transparent || mat.index_count == 0 {
+                if mat.hidden || mat.is_transparent || mat.index_count == 0 {
                     continue;
                 }
-                let pipeline = if mat.double_sided {
-                    &self.toon_opaque_cull_none
-                } else {
-                    &self.toon_opaque_cull_back
+                let pipeline = match (is_raycast, mat.double_sided) {
+                    (true, true) => &self.raycast_opaque_cull_none,
+                    (true, false) => &self.raycast_opaque_cull_back,
+                    (false, true) => &self.toon_opaque_cull_none,
+                    (false, false) => &self.toon_opaque_cull_back,
                 };
                 rpass.set_pipeline(pipeline);
                 rpass.set_bind_group(1, &mat.bind_group, &[]);
@@ -566,9 +909,13 @@ impl MmdRenderer {
             }
 
             // 2. Outline edge pass (before transparent overlays such as eye corneas).
-            rpass.set_pipeline(&self.edge_pipeline);
+            rpass.set_pipeline(if is_raycast {
+                &self.raycast_edge_pipeline
+            } else {
+                &self.edge_pipeline
+            });
             for mat in &scene.materials {
-                if !mat.draw_edge || mat.index_count == 0 {
+                if mat.hidden || !mat.draw_edge || mat.index_count == 0 {
                     continue;
                 }
                 rpass.set_bind_group(1, &mat.bind_group, &[]);
@@ -581,13 +928,14 @@ impl MmdRenderer {
 
             // 3. Transparent pass (depth write OFF, SRC_ALPHA/ONE_MINUS_SRC_ALPHA), preserving MMD draw order.
             for mat in &scene.materials {
-                if !mat.is_transparent || mat.index_count == 0 {
+                if mat.hidden || !mat.is_transparent || mat.index_count == 0 {
                     continue;
                 }
-                let pipeline = if mat.double_sided {
-                    &self.toon_transparent_cull_none
-                } else {
-                    &self.toon_transparent_cull_back
+                let pipeline = match (is_raycast, mat.double_sided) {
+                    (true, true) => &self.raycast_transparent_cull_none,
+                    (true, false) => &self.raycast_transparent_cull_back,
+                    (false, true) => &self.toon_transparent_cull_none,
+                    (false, false) => &self.toon_transparent_cull_back,
                 };
                 rpass.set_pipeline(pipeline);
                 rpass.set_bind_group(1, &mat.bind_group, &[]);
@@ -866,6 +1214,24 @@ fn upload_rgba_texture(
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+fn resolve_path_case_insensitive(path: &Path) -> Option<PathBuf> {
+    if path.exists() {
+        return Some(path.to_path_buf());
+    }
+    let parent = path.parent()?;
+    let target_name = path.file_name()?.to_str()?;
+    let entries = std::fs::read_dir(parent).ok()?;
+    for entry in entries.flatten() {
+        let candidate = entry.file_name();
+        if let Some(name) = candidate.to_str() {
+            if name.eq_ignore_ascii_case(target_name) {
+                return Some(entry.path());
+            }
+        }
+    }
+    None
+}
+
 fn load_texture_cached(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -875,7 +1241,12 @@ fn load_texture_cached(
     if let Some(entry) = cache.get(path) {
         return Some(entry.clone());
     }
-    let anim = crate::texture::load_texture_file(path).ok()?;
+    let resolved = resolve_path_case_insensitive(path)?;
+    if let Some(entry) = cache.get(&resolved) {
+        cache.insert(path.to_path_buf(), entry.clone());
+        return Some(entry.clone());
+    }
+    let anim = crate::texture::load_texture_file(&resolved).ok()?;
     let frame = anim.frame_at(0);
     let max_dim = device.limits().max_texture_dimension_2d;
     if frame.width == 0 || frame.height == 0 || frame.width > max_dim || frame.height > max_dim {
@@ -884,5 +1255,8 @@ fn load_texture_cached(
     let view = upload_rgba_texture(device, queue, frame.width, frame.height, &frame.rgba);
     let entry = (view, anim.has_alpha());
     cache.insert(path.to_path_buf(), entry.clone());
+    if resolved != path {
+        cache.insert(resolved, entry.clone());
+    }
     Some(entry)
 }
