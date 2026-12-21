@@ -686,8 +686,9 @@ mod tests {
     fn group_morph_expands_vertex_offsets_and_clamps_weights() {
         use mmn_formats::pmx::{
             PmxGlobals, PmxGroupMorphOffset, PmxHeader, PmxIndexSizes, PmxMorph, PmxMorphKind,
-            PmxVersion, PmxVertexMorphOffset, TextEncoding,
+            PmxVersion, PmxVertexMorphOffset,
         };
+        use mmn_formats::TextEncoding;
 
         let mut scene = RenderScene::placeholder_scene();
         let pmx = PmxModel {
