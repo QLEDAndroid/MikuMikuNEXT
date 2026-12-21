@@ -5,6 +5,8 @@ pub mod camera;
 pub mod context;
 pub mod renderer;
 pub mod scene;
+pub mod shader_pack;
+pub mod texture;
 
 use std::path::Path;
 
@@ -20,7 +22,15 @@ pub use glam;
 pub use image;
 pub use pollster;
 pub use renderer::{GpuScene, MmdRenderer};
-pub use scene::{BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
+pub use scene::{partition_material_draws, BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
+pub use shader_pack::{
+    validate_shader_pack_dir, validate_wgsl_source, MaterialClass, MmnMaterial, ShaderPackError,
+    ShaderPackManifest, ShaderPackRegistry, ShaderPackReport,
+};
+pub use texture::{
+    compute_has_alpha, decode_dds, decode_gif, decode_texture_bytes, load_texture_file,
+    AnimatedTexture, DecodedTexture, TextureDecodeError,
+};
 pub use wgpu;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,5 +399,34 @@ mod tests {
             validation_err.is_none(),
             "unexpected wgpu validation error during pose update: {validation_err:?}"
         );
+    }
+
+    #[test]
+    fn opaque_and_transparent_partition_preserves_mmd_draw_order() {
+        let base = RenderMaterial {
+            diffuse: [1.0, 1.0, 1.0, 1.0],
+            specular: [0.0; 3],
+            specularity: 1.0,
+            ambient: [0.2; 3],
+            edge_color: [0.0, 0.0, 0.0, 1.0],
+            edge_scale: 1.0,
+            double_sided: false,
+            draw_edge: true,
+            index_offset: 0,
+            index_count: 3,
+            texture_path: None,
+            toon_path: None,
+            internal_toon: None,
+            sphere_path: None,
+            environment_mode: 0,
+        };
+        let mut semi = base.clone();
+        semi.diffuse[3] = 0.5;
+        let materials = [base.clone(), semi, base.clone(), base];
+        let tex_has_alpha = [false, false, true, false];
+
+        let (opaque, transparent) = partition_material_draws(&materials, &tex_has_alpha);
+        assert_eq!(opaque, vec![0, 3]);
+        assert_eq!(transparent, vec![1, 2]);
     }
 }

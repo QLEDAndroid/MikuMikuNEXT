@@ -87,6 +87,20 @@ enum Commands {
         #[arg(long, default_value_t = 540)]
         height: u32,
     },
+    /// Validate and inspect standalone WGSL shader packs
+    Shader {
+        #[command(subcommand)]
+        command: ShaderCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ShaderCommands {
+    /// Validate `pack.toml` and all referenced `.wgsl` files in `<pack-dir>`
+    Check {
+        /// Directory containing `pack.toml` and `.wgsl` shaders
+        pack_dir: PathBuf,
+    },
 }
 
 fn main() -> Result<()> {
@@ -237,6 +251,14 @@ fn main() -> Result<()> {
                 height,
             )?;
         }
+        Commands::Shader { command } => match command {
+            ShaderCommands::Check { pack_dir } => {
+                let report = mmn_render::validate_shader_pack_dir(&pack_dir).with_context(|| {
+                    format!("shader pack validation failed: {}", pack_dir.display())
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        },
     }
     Ok(())
 }

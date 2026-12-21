@@ -32,6 +32,7 @@ struct VertexOut {
     @location(0) world_pos: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) uv2: vec2<f32>,
 };
 
 @vertex
@@ -42,6 +43,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.world_pos = world_pos;
     out.world_normal = v.normal_pad.xyz;
     out.uv = v.uv_pad.xy;
+    out.uv2 = v.uv_pad.zw;
     return out;
 }
 

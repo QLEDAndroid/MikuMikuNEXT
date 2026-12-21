@@ -54,6 +54,12 @@ pub struct RenderMaterial {
 }
 
 impl RenderMaterial {
+    /// Returns true if this material requires the transparent pass (`diffuse.a < 0.999`
+    /// or its diffuse texture contains non-opaque alpha pixels).
+    pub fn is_transparent(&self, texture_has_alpha: bool) -> bool {
+        self.diffuse[3] < 0.999 || texture_has_alpha
+    }
+
     pub fn to_uniform(&self) -> MaterialUniform {
         MaterialUniform {
             diffuse: self.diffuse,
@@ -105,10 +111,11 @@ impl RenderScene {
                 bounds_min = bounds_min.min(p);
                 bounds_max = bounds_max.max(p);
                 let (joints, weights) = skin_to_joints_weights(&v.skin);
+                let uv2 = v.extra_uvs.first().copied().unwrap_or([0.0; 4]);
                 BaseVertex {
                     pos_edge: [v.position[0], v.position[1], v.position[2], v.edge_scale],
                     normal_pad: [v.normal[0], v.normal[1], v.normal[2], 0.0],
-                    uv_pad: [v.uv[0], v.uv[1], 0.0, 0.0],
+                    uv_pad: [v.uv[0], v.uv[1], uv2[0], uv2[1]],
                     joints,
                     weights,
                 }
@@ -377,6 +384,24 @@ impl RenderScene {
             }
         }
     }
+}
+
+/// Partitions material indices into `(opaque, transparent)` while preserving MMD draw order.
+pub fn partition_material_draws(
+    materials: &[RenderMaterial],
+    texture_has_alpha: &[bool],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut opaque = Vec::new();
+    let mut transparent = Vec::new();
+    for (idx, mat) in materials.iter().enumerate() {
+        let tex_alpha = texture_has_alpha.get(idx).copied().unwrap_or(false);
+        if mat.is_transparent(tex_alpha) {
+            transparent.push(idx);
+        } else {
+            opaque.push(idx);
+        }
+    }
+    (opaque, transparent)
 }
 
 fn split_pmd_texture(

@@ -47,21 +47,24 @@ jobs:
         run: cargo test --workspace
 
       - name: Build Windows release binaries
-        if: (github.event_name == 'workflow_dispatch' && inputs.build_release == true) || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: (github.event_name == 'workflow_dispatch' && inputs.build_release == true) || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/milestone/m4'
         run: cargo build --release -p mikumikunext -p mmn-cli
 
-      - name: Upload Windows binaries to rolling pre-release (m3-dev)
-        if: (github.event_name == 'workflow_dispatch' && inputs.build_release == true) || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+      - name: Upload Windows binaries to rolling pre-release
+        if: (github.event_name == 'workflow_dispatch' && inputs.build_release == true) || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/milestone/m4'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "m3-dev"
+          $isM4 = ($env:GITHUB_REF -eq "refs/heads/milestone/m4")
+          $tag = if ($isM4) { "m4-dev" } else { "m3-dev" }
+          $title = if ($isM4) { "M4 Dev Rolling Pre-Release" } else { "M3 Dev Rolling Pre-Release" }
+          $milestone = if ($isM4) { "M4" } else { "M3" }
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
-          $notes = "Rolling Windows x64 pre-release for Milestone M3 (commit $shortSha)."
+          $notes = "Rolling Windows x64 pre-release for Milestone $milestone (commit $shortSha)."
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag target/release/mikumikunext.exe target/release/mmn.exe --prerelease --title "M3 Dev Rolling Pre-Release" --notes $notes --target $env:GITHUB_SHA
+            gh release create $tag target/release/mikumikunext.exe target/release/mmn.exe --prerelease --title $title --notes $notes --target $env:GITHUB_SHA
           } else {
             gh release edit $tag --prerelease --notes $notes --target $env:GITHUB_SHA
             gh release upload $tag target/release/mikumikunext.exe target/release/mmn.exe --clobber

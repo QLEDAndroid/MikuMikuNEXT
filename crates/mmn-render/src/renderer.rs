@@ -26,6 +26,7 @@ pub struct GpuMaterial {
     bind_group: wgpu::BindGroup,
     double_sided: bool,
     draw_edge: bool,
+    is_transparent: bool,
     index_offset: u32,
     index_count: u32,
 }
@@ -78,8 +79,10 @@ impl GpuScene {
 pub struct MmdRenderer {
     skin_pipeline: wgpu::ComputePipeline,
     skin_bgl: wgpu::BindGroupLayout,
-    toon_pipeline_cull_back: wgpu::RenderPipeline,
-    toon_pipeline_cull_none: wgpu::RenderPipeline,
+    toon_opaque_cull_back: wgpu::RenderPipeline,
+    toon_opaque_cull_none: wgpu::RenderPipeline,
+    toon_transparent_cull_back: wgpu::RenderPipeline,
+    toon_transparent_cull_none: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
     material_bgl: wgpu::BindGroupLayout,
     camera_buf: wgpu::Buffer,
@@ -186,9 +189,9 @@ impl MmdRenderer {
             attributes: &vertex_attrs,
         };
 
-        let toon_pipeline_cull_back = create_render_pipeline(
+        let toon_opaque_cull_back = create_render_pipeline(
             device,
-            "mmn-toon-cull-back",
+            "mmn-toon-opaque-cull-back",
             &render_layout,
             &toon_shader,
             "vs_main",
@@ -197,10 +200,12 @@ impl MmdRenderer {
             color_format,
             Some(wgpu::Face::Back),
             sample_count,
+            None,
+            true,
         );
-        let toon_pipeline_cull_none = create_render_pipeline(
+        let toon_opaque_cull_none = create_render_pipeline(
             device,
-            "mmn-toon-cull-none",
+            "mmn-toon-opaque-cull-none",
             &render_layout,
             &toon_shader,
             "vs_main",
@@ -209,6 +214,36 @@ impl MmdRenderer {
             color_format,
             None,
             sample_count,
+            None,
+            true,
+        );
+        let toon_transparent_cull_back = create_render_pipeline(
+            device,
+            "mmn-toon-transparent-cull-back",
+            &render_layout,
+            &toon_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            Some(wgpu::Face::Back),
+            sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        let toon_transparent_cull_none = create_render_pipeline(
+            device,
+            "mmn-toon-transparent-cull-none",
+            &render_layout,
+            &toon_shader,
+            "vs_main",
+            "fs_main",
+            vertex_layout.clone(),
+            color_format,
+            None,
+            sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
         );
         let edge_pipeline = create_render_pipeline(
             device,
@@ -221,6 +256,8 @@ impl MmdRenderer {
             color_format,
             Some(wgpu::Face::Front),
             sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            true,
         );
 
         let camera_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -260,8 +297,10 @@ impl MmdRenderer {
         Self {
             skin_pipeline,
             skin_bgl,
-            toon_pipeline_cull_back,
-            toon_pipeline_cull_none,
+            toon_opaque_cull_back,
+            toon_opaque_cull_none,
+            toon_transparent_cull_back,
+            toon_transparent_cull_none,
             edge_pipeline,
             material_bgl,
             camera_buf,
@@ -356,7 +395,7 @@ impl MmdRenderer {
             ],
         });
 
-        let mut tex_cache: HashMap<PathBuf, wgpu::TextureView> = HashMap::new();
+        let mut tex_cache: HashMap<PathBuf, (wgpu::TextureView, bool)> = HashMap::new();
         let mut materials = Vec::with_capacity(scene.materials.len());
         let total_indices = scene.indices.len() as u32;
 
@@ -370,21 +409,21 @@ impl MmdRenderer {
                 contents: bytemuck::bytes_of(&mat.to_uniform()),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-            let diffuse_view = mat
+            let (diffuse_view, diffuse_has_alpha) = mat
                 .texture_path
                 .as_deref()
                 .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
-                .unwrap_or_else(|| self.default_white_view.clone());
-            let toon_view = mat
+                .unwrap_or_else(|| (self.default_white_view.clone(), false));
+            let (toon_view, _) = mat
                 .toon_path
                 .as_deref()
                 .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
-                .unwrap_or_else(|| self.default_toon_view.clone());
-            let sphere_view = mat
+                .unwrap_or_else(|| (self.default_toon_view.clone(), false));
+            let (sphere_view, _) = mat
                 .sphere_path
                 .as_deref()
                 .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
-                .unwrap_or_else(|| self.default_black_view.clone());
+                .unwrap_or_else(|| (self.default_black_view.clone(), false));
 
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("mmn-material-bg"),
@@ -418,6 +457,7 @@ impl MmdRenderer {
                 bind_group,
                 double_sided: mat.double_sided,
                 draw_edge: mat.draw_edge,
+                is_transparent: mat.is_transparent(diffuse_has_alpha),
                 index_offset: clamped_offset,
                 index_count: clamped_count,
             });
@@ -506,14 +546,15 @@ impl MmdRenderer {
             rpass.set_vertex_buffer(0, scene.skinned_vertex_buf.slice(..));
             rpass.set_index_buffer(scene.index_buf.slice(..), wgpu::IndexFormat::Uint32);
 
+            // 1. Opaque pass (depth write ON, blend OFF), preserving MMD draw order.
             for mat in &scene.materials {
-                if mat.index_count == 0 {
+                if mat.is_transparent || mat.index_count == 0 {
                     continue;
                 }
                 let pipeline = if mat.double_sided {
-                    &self.toon_pipeline_cull_none
+                    &self.toon_opaque_cull_none
                 } else {
-                    &self.toon_pipeline_cull_back
+                    &self.toon_opaque_cull_back
                 };
                 rpass.set_pipeline(pipeline);
                 rpass.set_bind_group(1, &mat.bind_group, &[]);
@@ -524,11 +565,31 @@ impl MmdRenderer {
                 );
             }
 
+            // 2. Outline edge pass (before transparent overlays such as eye corneas).
             rpass.set_pipeline(&self.edge_pipeline);
             for mat in &scene.materials {
                 if !mat.draw_edge || mat.index_count == 0 {
                     continue;
                 }
+                rpass.set_bind_group(1, &mat.bind_group, &[]);
+                rpass.draw_indexed(
+                    mat.index_offset..(mat.index_offset + mat.index_count),
+                    0,
+                    0..1,
+                );
+            }
+
+            // 3. Transparent pass (depth write OFF, SRC_ALPHA/ONE_MINUS_SRC_ALPHA), preserving MMD draw order.
+            for mat in &scene.materials {
+                if !mat.is_transparent || mat.index_count == 0 {
+                    continue;
+                }
+                let pipeline = if mat.double_sided {
+                    &self.toon_transparent_cull_none
+                } else {
+                    &self.toon_transparent_cull_back
+                };
+                rpass.set_pipeline(pipeline);
                 rpass.set_bind_group(1, &mat.bind_group, &[]);
                 rpass.draw_indexed(
                     mat.index_offset..(mat.index_offset + mat.index_count),
@@ -700,6 +761,8 @@ fn create_render_pipeline(
     color_format: wgpu::TextureFormat,
     cull_mode: Option<wgpu::Face>,
     sample_count: u32,
+    blend: Option<wgpu::BlendState>,
+    depth_write_enabled: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -715,7 +778,7 @@ fn create_render_pipeline(
             entry_point: Some(fs_entry),
             targets: &[Some(wgpu::ColorTargetState {
                 format: color_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -731,7 +794,7 @@ fn create_render_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: true,
+            depth_write_enabled,
             depth_compare: wgpu::CompareFunction::LessEqual,
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
@@ -807,18 +870,19 @@ fn load_texture_cached(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     path: &Path,
-    cache: &mut HashMap<PathBuf, wgpu::TextureView>,
-) -> Option<wgpu::TextureView> {
-    if let Some(view) = cache.get(path) {
-        return Some(view.clone());
+    cache: &mut HashMap<PathBuf, (wgpu::TextureView, bool)>,
+) -> Option<(wgpu::TextureView, bool)> {
+    if let Some(entry) = cache.get(path) {
+        return Some(entry.clone());
     }
-    let img = image::open(path).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
+    let anim = crate::texture::load_texture_file(path).ok()?;
+    let frame = anim.frame_at(0);
     let max_dim = device.limits().max_texture_dimension_2d;
-    if w == 0 || h == 0 || w > max_dim || h > max_dim {
+    if frame.width == 0 || frame.height == 0 || frame.width > max_dim || frame.height > max_dim {
         return None;
     }
-    let view = upload_rgba_texture(device, queue, w, h, img.as_raw());
-    cache.insert(path.to_path_buf(), view.clone());
-    Some(view)
+    let view = upload_rgba_texture(device, queue, frame.width, frame.height, &frame.rgba);
+    let entry = (view, anim.has_alpha());
+    cache.insert(path.to_path_buf(), entry.clone());
+    Some(entry)
 }

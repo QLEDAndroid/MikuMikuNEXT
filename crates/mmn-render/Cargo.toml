@@ -5,12 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bcndecode = "0.2"
 bytemuck = { version = "1.21", features = ["derive"] }
+ddsfile = "0.5"
 glam.workspace = true
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp", "gif"] }
 mmn-core.workspace = true
 mmn-formats.workspace = true
+naga = { version = "24.0", features = ["wgsl-in"] }
 pollster = "0.4"
 serde.workspace = true
 thiserror.workspace = true
+toml = "0.8"
 wgpu = "24.0"
