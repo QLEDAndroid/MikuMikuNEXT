@@ -60,7 +60,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let ndotl = dot(n, l);
-    let toon_v = clamp(0.5 - 0.5 * ndotl, 0.0, 1.0);
+    let toon_v = clamp(0.5 - 0.5 * ndotl, 0.01, 0.99);
     let toon_color = textureSample(toon_tex, tex_sampler, vec2<f32>(0.5, toon_v)).rgb;
 
     let light_color = vec3<f32>(0.604, 0.604, 0.604);
@@ -74,7 +74,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let env_mode = i32(material.ambient_env.w + 0.5);
     if env_mode == 1 || env_mode == 2 {
         let view_n = normalize((camera.view * vec4<f32>(n, 0.0)).xyz);
-        let sphere_uv = vec2<f32>(view_n.x * 0.5 + 0.5, -view_n.y * 0.5 + 0.5);
+        let sphere_uv = clamp(
+            vec2<f32>(view_n.x * 0.5 + 0.5, -view_n.y * 0.5 + 0.5),
+            vec2<f32>(0.01),
+            vec2<f32>(0.99),
+        );
         let sphere_rgb = textureSample(sphere_tex, tex_sampler, sphere_uv).rgb;
         if env_mode == 1 {
             lit_rgb = lit_rgb * sphere_rgb;

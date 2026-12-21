@@ -164,7 +164,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var sphere_add = vec3<f32>(0.0);
     if env_mode == 1 || env_mode == 2 {
         let view_n = safe_normalize((camera.view * vec4<f32>(n, 0.0)).xyz);
-        let sphere_uv = vec2<f32>(view_n.x * 0.5 + 0.5, -view_n.y * 0.5 + 0.5);
+        let sphere_uv = clamp(
+            vec2<f32>(view_n.x * 0.5 + 0.5, -view_n.y * 0.5 + 0.5),
+            vec2<f32>(0.01),
+            vec2<f32>(0.99),
+        );
         let sphere_rgb = textureSample(sphere_tex, tex_sampler, sphere_uv).rgb;
         if env_mode == 1 {
             albedo = albedo * sphere_rgb;
@@ -174,7 +178,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     // Anime/NPR toon ramp blend (hybrid PBR + Raycast look).
-    let toon_v = clamp(0.5 - 0.5 * ndotl_raw, 0.0, 1.0);
+    let toon_v = clamp(0.5 - 0.5 * ndotl_raw, 0.01, 0.99);
     let toon_ramp = textureSample(toon_tex, tex_sampler, vec2<f32>(0.5, toon_v)).rgb;
     let shadow_vis = sample_shadow_pcf(in.world_pos, n, l);
     let npr_factor = mix(vec3<f32>(ndotl), toon_ramp * (0.45 + 0.55 * ndotl), 0.55);
