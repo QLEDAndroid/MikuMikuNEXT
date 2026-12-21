@@ -216,8 +216,8 @@ struct MmnJoltWorld {
         phys_settings.mNumVelocitySteps = 6;
         phys_settings.mNumPositionSteps = 2;
         phys_settings.mBaumgarte = 0.35f;
-        phys_settings.mPenetrationSlop = 0.004f;
-        phys_settings.mSpeculativeContactDistance = 0.015f;
+        phys_settings.mPenetrationSlop = 0.02f;
+        phys_settings.mSpeculativeContactDistance = 0.02f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
 
