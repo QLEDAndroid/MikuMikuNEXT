@@ -136,11 +136,7 @@ pub fn decode_gif(bytes: &[u8]) -> Result<AnimatedTexture, TextureDecodeError> {
     for frame_res in decoder.into_frames() {
         let frame = frame_res?;
         let (numer, denom) = frame.delay().numer_denom_ms();
-        let raw_ms = if denom == 0 {
-            100
-        } else {
-            (numer / denom).max(1)
-        };
+        let raw_ms = numer.checked_div(denom).map_or(100, |v| v.max(1));
         // Standard GIF fallback: 0ms/10ms quirks default to 100ms when unset.
         let dur_ms = if numer == 0 { 100 } else { raw_ms };
 
