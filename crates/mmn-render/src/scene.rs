@@ -19,9 +19,6 @@ pub struct BaseVertex {
     pub weights: [f32; 4],
 }
 
-use crate::mme_adapter::{classify_material_name, extract_fx_params, EmdDocument, MaterialSidecar};
-use crate::shader_pack::MaterialClass;
-
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct SkinnedVertex {
@@ -29,9 +26,6 @@ pub struct SkinnedVertex {
     pub normal_pad: [f32; 4],
     pub uv_pad: [f32; 4],
 }
-
-use crate::mme_adapter::{classify_material_name, extract_fx_params, EmdDocument, MaterialSidecar};
-use crate::shader_pack::MaterialClass;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
