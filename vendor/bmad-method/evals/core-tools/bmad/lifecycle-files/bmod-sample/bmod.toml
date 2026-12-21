@@ -1,5 +1,0 @@
-[bmod]
-code = "sample"
-version = "1.0.0"
-update_source = "file:remote-sample"
-skills = []
