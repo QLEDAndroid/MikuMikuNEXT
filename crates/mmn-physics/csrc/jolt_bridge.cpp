@@ -124,6 +124,12 @@ public:
         const JPH::CollisionGroup &inGroup1,
         const JPH::CollisionGroup &inGroup2
     ) const override {
+        const uint32_t ga = inGroup1.GetGroupID();
+        const uint32_t gb = inGroup2.GetGroupID();
+        // World floor (group_id == 0) always collides with dynamic bodies regardless of PMX mask.
+        if (ga == 0 || gb == 0) {
+            return true;
+        }
         const uint32_t s1 = inGroup1.GetSubGroupID();
         const uint32_t s2 = inGroup2.GetSubGroupID();
         const uint16_t g1 = static_cast<uint16_t>(s1 & 0xFu);
@@ -132,12 +138,6 @@ public:
         const uint16_t mask2 = static_cast<uint16_t>((s2 >> 4) & 0xFFFFu);
         if (((mask1 & (1u << g2)) == 0u) || ((mask2 & (1u << g1)) == 0u)) {
             return false;
-        }
-        const uint32_t ga = inGroup1.GetGroupID();
-        const uint32_t gb = inGroup2.GetGroupID();
-        // World floor (group_id == 0) always collides with dynamic bodies regardless of PMX mask.
-        if (ga == 0 || gb == 0) {
-            return true;
         }
         if (ga > 0 && gb > 0 && ga <= kMaxMatrixBodies && gb <= kMaxMatrixBodies) {
             const uint32_t ia = ga - 1;
