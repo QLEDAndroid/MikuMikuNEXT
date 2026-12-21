@@ -992,6 +992,8 @@ fn run_qa(
     let mut total_ms_samples = Vec::with_capacity(frames as usize);
     let mut accum = IntegrityAccum::default();
     let mut max_locked_stretch = 0.0f32;
+    let mut worst_stretch_joint: Option<usize> = None;
+    let mut worst_stretch_frame: u32 = 0;
     let mut snapshots = Vec::new();
 
     for frame in 0..frames {
@@ -1024,7 +1026,12 @@ fn run_qa(
             rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
             sync_after_ms_sum += ta.elapsed().as_secs_f64() * 1000.0;
             let tc = Instant::now();
-            max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
+            let (frame_stretch, frame_joint) = rig.locked_joint_max_stretch_detail(&phys_world);
+            if frame_stretch > max_locked_stretch {
+                max_locked_stretch = frame_stretch;
+                worst_stretch_joint = frame_joint;
+                worst_stretch_frame = frame;
+            }
             stretch_check_ms_sum += tc.elapsed().as_secs_f64() * 1000.0;
         }
         let phys_ms = t2.elapsed().as_secs_f64() * 1000.0;
@@ -1190,12 +1197,22 @@ fn run_qa(
         if report.passed { "PASS" } else { "FAIL" }
     );
 
+    let worst_joint_name = worst_stretch_joint
+        .and_then(|idx| {
+            pmx_opt
+                .as_ref()
+                .and_then(|m| m.joints.get(idx))
+                .map(|j| format!("#{idx} {}", j.name_local))
+        })
+        .unwrap_or_else(|| "none".to_string());
     println!(
-        "  phys split: sync_before={:.2}ms jolt_step={:.2}ms sync_after={:.2}ms stretch_check={:.2}ms",
+        "  phys split: sync_before={:.2}ms jolt_step={:.2}ms sync_after={:.2}ms stretch_check={:.2}ms | worst_joint=[{}] @ f{}",
         sync_before_ms_sum / n,
         jolt_step_ms_sum / n,
         sync_after_ms_sum / n,
-        stretch_check_ms_sum / n
+        stretch_check_ms_sum / n,
+        worst_joint_name,
+        worst_stretch_frame
     );
 
     if !report.passed {

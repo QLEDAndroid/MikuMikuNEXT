@@ -229,7 +229,7 @@ struct MmnJoltWorld {
             JPH::EMotionType::Static,
             Layers::NON_MOVING
         );
-        floor_settings.mFriction = 0.5f;
+        floor_settings.mFriction = 0.2f;
         floor_settings.mRestitution = 0.0f;
         floor_settings.mCollisionGroup = JPH::CollisionGroup(group_filter.GetPtr(), 0, 0);
         physics_system.GetBodyInterface().CreateAndAddBody(
@@ -434,9 +434,9 @@ bool mmn_jolt_world_add_joint_6dof(
             // flexible spring joint. Scale slack inversely with sqrt(rspr) so structural
             // joints hold shape while soft skirt/hair springs drape cleanly without clipping.
             const float lim = std::clamp(
-                0.45f / std::sqrt(1.0f + desc->rotation_spring[i] * 0.05f),
-                0.12f,
-                0.45f
+                0.55f / std::sqrt(1.0f + desc->rotation_spring[i] * 0.01f),
+                0.30f,
+                0.55f
             );
             settings.SetLimitedAxis(axis, -lim, lim);
         } else {

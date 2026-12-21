@@ -55,6 +55,7 @@ struct BoundRigidBody {
 
 #[derive(Debug, Clone, Copy)]
 struct LockedJointAnchor {
+    joint_index: usize,
     body_a: BodyHandle,
     body_b: BodyHandle,
     anchor_in_a: Vec3,
@@ -178,7 +179,7 @@ impl PmxPhysicsRig {
 
         let mut joint_count = 0usize;
         let mut locked_joints = Vec::new();
-        for j in pmx_joints {
+        for (joint_index, j) in pmx_joints.iter().enumerate() {
             let a = j.rigid_body_a as usize;
             let b = j.rigid_body_b as usize;
             if a >= bodies.len() || b >= bodies.len() || a == b {
@@ -222,6 +223,7 @@ impl PmxPhysicsRig {
                         world.get_body_transform(bodies[b].handle),
                     ) {
                         locked_joints.push(LockedJointAnchor {
+                            joint_index,
                             body_a: bodies[a].handle,
                             body_b: bodies[b].handle,
                             anchor_in_a: ra.inverse() * (joint_pos_jolt - pa),
@@ -271,7 +273,16 @@ impl PmxPhysicsRig {
 
     /// Computes the maximum anchor separation (in MMD units) across all linear-locked 6-DOF joints.
     pub fn locked_joint_max_stretch(&self, world: &JoltPhysicsWorld) -> f32 {
+        self.locked_joint_max_stretch_detail(world).0
+    }
+
+    /// Computes `(max_stretch_mmd, worst_pmx_joint_index)` across all linear-locked 6-DOF joints.
+    pub fn locked_joint_max_stretch_detail(
+        &self,
+        world: &JoltPhysicsWorld,
+    ) -> (f32, Option<usize>) {
         let mut max_stretch = 0.0f32;
+        let mut worst_joint = None;
         for j in &self.locked_joints {
             let (Ok((pa, ra)), Ok((pb, rb))) = (
                 world.get_body_transform(j.body_a),
@@ -282,11 +293,12 @@ impl PmxPhysicsRig {
             let wa = pa + ra * j.anchor_in_a;
             let wb = pb + rb * j.anchor_in_b;
             let sep_mmd = (wa - wb).length() / MMD_TO_METERS;
-            if sep_mmd.is_finite() {
-                max_stretch = max_stretch.max(sep_mmd);
+            if sep_mmd.is_finite() && sep_mmd > max_stretch {
+                max_stretch = sep_mmd;
+                worst_joint = Some(j.joint_index);
             }
         }
-        max_stretch
+        (max_stretch, worst_joint)
     }
 
     /// Returns the opaque handle of body `index`, if in bounds.
