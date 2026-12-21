@@ -13,7 +13,7 @@ $ErrorActionPreference = "Stop"
 
 if (-not $SkipDownload) {
     Write-Host "Downloading $Tag binaries via gh release download..." -ForegroundColor Cyan
-    gh release download $Tag --clobber
+    gh release download $Tag --pattern "*.exe" --clobber
 }
 
 $mmnExe = ".\mmn.exe"

@@ -191,7 +191,9 @@ struct MmnJoltWorld {
         , job_system(
               JPH::cMaxPhysicsJobs,
               JPH::cMaxPhysicsBarriers,
-              std::clamp<int>(static_cast<int>(std::thread::hardware_concurrency()) - 1, 2, 4)
+              static_cast<int>(std::thread::hardware_concurrency()) <= 4
+                  ? 0
+                  : std::min(static_cast<int>(std::thread::hardware_concurrency()) - 1, 4)
           )
         , group_filter(new MmdGroupFilter()) {
         constexpr JPH::uint cMaxBodies = 8192;
@@ -209,7 +211,7 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 6;
+        phys_settings.mNumVelocitySteps = 4;
         phys_settings.mNumPositionSteps = 2;
         phys_settings.mBaumgarte = 0.35f;
         physics_system.SetPhysicsSettings(phys_settings);
@@ -476,7 +478,7 @@ void mmn_jolt_world_set_body_transform(
         id,
         JPH::RVec3(position[0], position[1], position[2]),
         to_jolt_quat(rotation_xyzw),
-        JPH::EActivation::Activate
+        JPH::EActivation::DontActivate
     );
 }
 

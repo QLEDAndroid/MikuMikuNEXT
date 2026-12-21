@@ -1009,7 +1009,7 @@ fn run_qa(
             let sub_dt = 1.0 / 60.0;
             for _ in 0..2 {
                 rig.sync_before_physics_with_dt(&mut phys_world, &state, sub_dt);
-                phys_world.step_with_collision_steps(sub_dt, 2);
+                phys_world.step_with_collision_steps(sub_dt, 1);
             }
             rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
