@@ -82,6 +82,11 @@ fn boost_saturation(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
     return clamp(mix(vec3<f32>(luma), rgb, amount), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn soft_rolloff(x: vec3<f32>) -> vec3<f32> {
+    let p = max(x, vec3<f32>(0.0));
+    return clamp(p / (vec3<f32>(1.0) + max(p - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @vertex
 fn vs_shadow(v: VertexIn) -> @builtin(position) vec4<f32> {
     return raycast.light_view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
@@ -113,8 +118,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let h = safe_norm(l + v);
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
-    // Vivid anime saturation boost.
-    var albedo = boost_saturation(tex.rgb * material.diffuse.rgb, 1.38);
+    // Balanced anime saturation boost (gentler on pale skin to preserve blush/detail).
+    let sat_amount = select(1.18, 1.05, cls == 1);
+    var albedo = boost_saturation(tex.rgb * material.diffuse.rgb, sat_amount);
     let env_mode = i32(material.ambient_env.w + 0.5);
     var sphere_add = vec3<f32>(0.0);
     if env_mode == 1 || env_mode == 2 {
@@ -141,7 +147,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cel_skin = smoothstep(-0.28, 0.42, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
     let shadow_col = select(vec3<f32>(0.62, 0.50, 0.96), vec3<f32>(0.88, 0.68, 0.76), cls == 1);
-    let lit_col = vec3<f32>(1.18, 1.22, 1.28);
+    let lit_col = select(vec3<f32>(0.98, 0.99, 1.00), vec3<f32>(1.00, 0.97, 0.96), cls == 1);
     let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
 
     // Kajiya-Kay hair ring, soft satin tights sheen, sharper metal glint, corneal pinpoint on eyes.
@@ -161,7 +167,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
     let rim = select(vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.38, vec3<f32>(0.0), cls == 5);
 
-    let out_rgb = clamp((albedo * shade + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_rgb = soft_rolloff((albedo * shade + spec + rim + sphere_add) * raycast.params.w);
     return vec4<f32>(out_rgb, alpha);
 }
 

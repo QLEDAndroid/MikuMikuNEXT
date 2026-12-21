@@ -77,6 +77,11 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
 }
 
+fn soft_rolloff(x: vec3<f32>) -> vec3<f32> {
+    let p = max(x, vec3<f32>(0.0));
+    return clamp(p / (vec3<f32>(1.0) + max(p - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @vertex
 fn vs_shadow(v: VertexIn) -> @builtin(position) vec4<f32> {
     return raycast.light_view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
@@ -132,7 +137,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cel_skin = smoothstep(-0.28, 0.42, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
     let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.90, 0.72, 0.72), cls == 1);
-    let lit_tint = vec3<f32>(1.18, 1.12, 1.00);
+    let lit_tint = select(vec3<f32>(0.98, 0.99, 1.00), vec3<f32>(1.00, 0.97, 0.96), cls == 1);
     let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
     // Specular: satin sheen on tights/stockings, crisp glint on metal, Kajiya-Kay ring on hair, pinpoint on eyes.
@@ -153,7 +158,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let rim_mask = smoothstep(0.66, 0.69, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
     let rim = select(vec3<f32>(0.55, 0.88, 1.0) * rim_mask * 0.32, vec3<f32>(0.0), cls == 5);
 
-    let lit = clamp((albedo * shade + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lit = soft_rolloff((albedo * shade + spec + rim + sphere_add) * raycast.params.w);
     return vec4<f32>(lit, alpha);
 }
 
