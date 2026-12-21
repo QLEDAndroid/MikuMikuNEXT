@@ -132,26 +132,35 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let has_uv2 = abs(in.uv2.x) + abs(in.uv2.y) > 1e-4;
     let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.3, 0.3), has_uv2);
 
-    // Clean vibrant lavender / cool-rose cel shadow band (never muddy grey).
-    let ndotl = dot(n, l) * sample_shadow(in.world_pos, n, l) + uv2_bias;
+    // Clean vibrant lavender / soft peach-rose skin shadow band.
+    let vis = sample_shadow(in.world_pos, n, l);
+    let ndotl_raw = dot(n, l);
+    let ndotl = ndotl_raw * vis + uv2_bias;
     let ndoth = max(dot(n, h), 0.0);
-    let cel = smoothstep(-0.02, 0.06, ndotl);
-    let shadow_col = select(vec3<f32>(0.62, 0.50, 0.96), vec3<f32>(0.98, 0.64, 0.78), cls == 1);
+    let cel_cloth = smoothstep(-0.02, 0.06, ndotl);
+    let cel_skin = smoothstep(-0.28, 0.42, ndotl);
+    let cel = select(cel_cloth, cel_skin, cls == 1);
+    let shadow_col = select(vec3<f32>(0.62, 0.50, 0.96), vec3<f32>(0.88, 0.68, 0.76), cls == 1);
     let lit_col = vec3<f32>(1.18, 1.22, 1.28);
     let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
 
-    // Crisp bright hair highlight band (tight corneal pinpoint on eyes).
+    // Kajiya-Kay hair angel-ring highlight band (tight corneal pinpoint on eyes).
     let spec_cut = smoothstep(0.82, 0.85, ndoth);
+    let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
+    let th = dot(tangent, h);
+    let sin_th = sqrt(max(1.0 - th * th, 0.0));
+    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.65;
     let spec_base = select(
         vec3<f32>(0.92, 0.98, 1.0) * spec_cut * 0.35,
-        vec3<f32>(0.78, 1.0, 1.0) * spec_cut * 1.15,
+        vec3<f32>(0.78, 1.0, 1.0) * angel_ring,
         cls == 2,
     );
     let spec = select(spec_base, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    // Clear glowing cyan-white rim light around silhouette (disabled on eyes).
-    let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0));
-    let rim = select(vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.95, vec3<f32>(0.0), cls == 5);
+    // Light-gated cyan-white rim light around silhouette (disabled on eyes).
+    let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
+    let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
+    let rim = select(vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.38, vec3<f32>(0.0), cls == 5);
 
     let out_rgb = clamp((albedo * shade + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(out_rgb, alpha);
@@ -163,7 +172,7 @@ fn vs_edge(v: VertexIn) -> @builtin(position) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 2.0, 1.0);
     }
     let clip_base = camera.view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
-    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * 1.15 * max(clip_base.w, 0.01);
+    let scale = clamp(v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * 1.15 * max(clip_base.w, 0.01), 0.0, 0.03);
     let extruded = v.pos_edge.xyz + safe_norm(v.normal_pad.xyz) * scale;
     return camera.view_proj * vec4<f32>(extruded, 1.0);
 }
@@ -173,5 +182,5 @@ fn fs_edge() -> @location(0) vec4<f32> {
     if material.edge_color.a < 0.01 {
         discard;
     }
-    return vec4<f32>(0.24, 0.14, 0.38, material.edge_color.a);
+    return vec4<f32>(material.diffuse.rgb * 0.35, material.edge_color.a);
 }

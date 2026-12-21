@@ -123,26 +123,36 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Hard-edged 2-band cel terminator (zero muddy grey).
-    let ndotl = dot(n, l) * sample_shadow(in.world_pos, n, l);
+    // Hard-edged 2-band cel terminator with soft peach-rose skin wrap.
+    let vis = sample_shadow(in.world_pos, n, l);
+    let ndotl_raw = dot(n, l);
+    let ndotl = ndotl_raw * vis;
     let ndoth = max(dot(n, h), 0.0);
-    let cel = smoothstep(0.08, 0.11, ndotl);
-    let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.82, 0.46, 0.50), cls == 1);
+    let cel_cloth = smoothstep(0.08, 0.11, ndotl);
+    let cel_skin = smoothstep(-0.28, 0.42, ndotl);
+    let cel = select(cel_cloth, cel_skin, cls == 1);
+    let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.84, 0.66, 0.68), cls == 1);
     let lit_tint = vec3<f32>(1.18, 1.12, 1.00);
     let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
-    // Bold flat anime specular cut (tight corneal pinpoint on eyes).
+    // Bold flat anime specular cut, Kajiya-Kay hair angel-ring, tight corneal pinpoint on eyes.
     let spec_cut = smoothstep(0.86, 0.875, ndoth) * cel;
-    let spec_strength = select(0.55, 0.95, cls == 2 || cls == 6);
-    let spec = select(
+    let spec_strength = select(0.55, 0.95, cls == 6);
+    let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
+    let th = dot(tangent, h);
+    let sin_th = sqrt(max(1.0 - th * th, 0.0));
+    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.65;
+    let spec_base = select(
         vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength,
-        vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45,
-        cls == 5,
+        mix(albedo, vec3<f32>(0.88, 0.98, 1.0), 0.65) * angel_ring,
+        cls == 2,
     );
+    let spec = select(spec_base, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    // Hard-cut cool cyan rim strip on shadow side (disabled on eyes).
-    let rim_mask = smoothstep(0.66, 0.69, 1.0 - max(dot(n, v), 0.0)) * (1.0 - cel * 0.5);
-    let rim = select(vec3<f32>(0.55, 0.88, 1.0) * rim_mask * 0.85, vec3<f32>(0.0), cls == 5);
+    // Light-gated cool cyan rim strip (disabled on eyes).
+    let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
+    let rim_mask = smoothstep(0.66, 0.69, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
+    let rim = select(vec3<f32>(0.55, 0.88, 1.0) * rim_mask * 0.32, vec3<f32>(0.0), cls == 5);
 
     let lit = clamp((albedo * shade + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(lit, alpha);
@@ -154,8 +164,8 @@ fn vs_edge(v: VertexIn) -> @builtin(position) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 2.0, 1.0);
     }
     let clip_base = camera.view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
-    // Bold crisp ink outline.
-    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * 2.2 * max(clip_base.w, 0.01);
+    // Bold crisp ink outline with clamped extrusion scale.
+    let scale = clamp(v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * 2.2 * max(clip_base.w, 0.01), 0.0, 0.03);
     let extruded = v.pos_edge.xyz + safe_norm(v.normal_pad.xyz) * scale;
     return camera.view_proj * vec4<f32>(extruded, 1.0);
 }
@@ -165,5 +175,5 @@ fn fs_edge() -> @location(0) vec4<f32> {
     if material.edge_color.a < 0.01 {
         discard;
     }
-    return vec4<f32>(0.03, 0.04, 0.12, material.edge_color.a);
+    return vec4<f32>(material.diffuse.rgb * 0.35, material.edge_color.a);
 }

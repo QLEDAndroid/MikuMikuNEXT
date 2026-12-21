@@ -142,7 +142,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var diffuse = albedo * mix(cool_shadow, key_col, smoothstep(0.05, 0.65, lit_term));
     var spec = vec3<f32>(0.0);
     let fres = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.4);
-    var rim = vec3<f32>(0.55, 0.86, 1.0) * fres * max(raycast.params.z, 0.25) * 2.2;
+    let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
+    var rim = vec3<f32>(0.55, 0.86, 1.0) * fres * rim_gate * max(raycast.params.z, 0.25) * 2.2;
 
     if cls == 1 {
         // Skin: warm peach SSS terminator + crisp key highlight.
@@ -150,7 +151,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let sss = vec3<f32>(1.0, 0.42, 0.30) * exp(-pow((ndotl_raw + 0.05) * 3.5, 2.0)) * 0.45;
         diffuse = albedo * mix(vec3<f32>(0.52, 0.28, 0.28), key_col * 0.95, wrap) + albedo * sss;
         spec = vec3<f32>(0.18) * pow(ndoth, 22.0) * vis;
-        rim = vec3<f32>(1.0, 0.78, 0.68) * fres * 0.55;
+        rim = vec3<f32>(1.0, 0.78, 0.68) * fres * rim_gate * 0.55;
     } else if cls == 2 {
         // Hair: bright Kajiya-Kay / angel-ring specular halo.
         let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
@@ -158,11 +159,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let sin_th = sqrt(max(1.0 - th * th, 0.0));
         let angel_ring = pow(sin_th, 18.0) * smoothstep(-0.1, 0.3, ndotl_raw);
         spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 1.35 + pow(ndoth, 48.0) * 0.5) * vis;
-        rim = vec3<f32>(0.50, 0.95, 1.0) * fres * 1.35;
+        rim = vec3<f32>(0.50, 0.95, 1.0) * fres * rim_gate * 1.35;
     } else if cls == 4 || cls == 6 {
         // Tights / Metal: glossy arcade Fresnel vinyl/metallic sheen.
         spec = mix(albedo, vec3<f32>(1.0), 0.65) * (pow(ndoth, 52.0) * 1.45 + fres * 0.55);
-        rim = vec3<f32>(0.75, 0.90, 1.0) * fres * 1.25;
+        rim = vec3<f32>(0.75, 0.90, 1.0) * fres * rim_gate * 1.25;
     } else if cls == 5 {
         // Eye: preserve vivid iris clarity + sparkling corneal glint.
         diffuse = albedo * 1.25;

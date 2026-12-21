@@ -131,8 +131,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl = dot(n, l);
     let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.35 + 0.65 * vis), 0.0, 1.0), 0.85);
-    let warm_fill = select(vec3<f32>(0.42, 0.34, 0.40), vec3<f32>(0.62, 0.44, 0.44), cls == 1);
-    let key_tint = vec3<f32>(1.28, 1.18, 1.06);
+    let warm_fill = select(vec3<f32>(0.36, 0.30, 0.38), vec3<f32>(0.62, 0.44, 0.44), cls == 1);
+    let key_tint = vec3<f32>(1.12, 1.06, 1.00);
     var lit = albedo * mix(warm_fill, key_tint, hl);
 
     // Warm peach skin glow.
@@ -143,10 +143,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         lit = albedo;
     }
 
-    // Soft golden-white rim (disabled on eyes) & specular highlight.
+    // Light-gated soft golden-white rim (disabled on eyes) & specular highlight.
     let ndoth = max(dot(n, h), 0.0);
     let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 1.9);
-    let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * 0.30, vec3<f32>(0.0), cls == 5);
+    let rim_gate = smoothstep(-0.15, 0.55, ndotl) * vis;
+    let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * rim_gate * 0.25, vec3<f32>(0.0), cls == 5);
     let spec = select(
         vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 16.0) * 0.35 * vis,
         vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45,

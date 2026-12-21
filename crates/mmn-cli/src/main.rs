@@ -752,10 +752,10 @@ fn run_offline_render(
         let include_after = phys_rig.is_none();
         let _ = skeleton.evaluate_fk_into(&poses, &mut state, include_after);
         solve_all_ik(&skeleton, &ik_chains, &mut state);
-        if let Some(rig) = &phys_rig {
+        if let Some(rig) = &mut phys_rig {
             rig.sync_before_physics_with_dt(&mut phys_world, &state, dt);
             phys_world.step_with_collision_steps(dt, 2);
-            rig.sync_after_physics(&phys_world, &skeleton, &mut state);
+            rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
         }
 
         render_scene.update_skeleton(&state);
@@ -1004,14 +1004,14 @@ fn run_qa(
         fk_ik_ms_sum += fk_ik_ms;
 
         let t2 = Instant::now();
-        if let Some(rig) = &phys_rig {
+        if let Some(rig) = &mut phys_rig {
             // Substep at 60 Hz (2x per 30 fps VMD frame) to prevent locked-joint stretch spikes on fast spins.
             let sub_dt = 1.0 / 60.0;
             for _ in 0..2 {
                 rig.sync_before_physics_with_dt(&mut phys_world, &state, sub_dt);
                 phys_world.step_with_collision_steps(sub_dt, 2);
             }
-            rig.sync_after_physics(&phys_world, &skeleton, &mut state);
+            rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
             max_locked_stretch = max_locked_stretch.max(rig.locked_joint_max_stretch(&phys_world));
         }
         let phys_ms = t2.elapsed().as_secs_f64() * 1000.0;

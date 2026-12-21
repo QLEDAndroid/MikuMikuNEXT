@@ -83,7 +83,7 @@ where
     };
     let mut world = JoltPhysicsWorld::new(phys_cfg)?;
     world.set_solver_iterations(12, 8);
-    let rig = PmxPhysicsRig::from_pmx(&mut world, pmx_bodies, pmx_joints, skeleton)?;
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, pmx_bodies, pmx_joints, skeleton)?;
 
     let substeps_per_frame = (phys_cfg.fixed_timestep_hz / 30).max(1);
     let mut state = SkeletonState::new(skeleton.len());
@@ -105,7 +105,7 @@ where
         for _ in 0..substeps_per_frame {
             world.step_single();
         }
-        rig.sync_after_physics(&world, skeleton, &mut state);
+        rig.sync_after_physics(&mut world, skeleton, &mut state);
 
         let mut emitted_bones = HashSet::new();
         for (_, bone_opt, mode) in rig.bound_bodies() {

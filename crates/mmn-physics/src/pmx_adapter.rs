@@ -67,6 +67,9 @@ pub struct PmxPhysicsRig {
     bodies: Vec<BoundRigidBody>,
     locked_joints: Vec<LockedJointAnchor>,
     joint_count: usize,
+    topo_order: Vec<usize>,
+    bone_to_body: Vec<Option<usize>>,
+    updated_scratch: Vec<bool>,
 }
 
 /// Returns skeleton bone indices in parent-before-child topological order.
@@ -231,10 +234,28 @@ impl PmxPhysicsRig {
 
         world.optimize_broadphase();
 
+        let bone_count = skeleton.len();
+        let topo_order = bone_topo_order(skeleton);
+        let mut bone_to_body = vec![None; bone_count];
+        for (body_idx, body) in bodies.iter().enumerate() {
+            if body.mode == BodyMode::Kinematic {
+                continue;
+            }
+            if let Some(bone_idx) = body.bone_index {
+                if bone_idx < bone_count {
+                    bone_to_body[bone_idx] = Some(body_idx);
+                }
+            }
+        }
+        let updated_scratch = vec![false; bone_count];
+
         Ok(Self {
             bodies,
             locked_joints,
             joint_count,
+            topo_order,
+            bone_to_body,
+            updated_scratch,
         })
     }
 
@@ -351,37 +372,32 @@ impl PmxPhysicsRig {
 
     /// Pulls dynamic rigid-body transforms from Jolt into `state` after stepping physics.
     ///
-    /// Walks bones in parent-before-child topological order. For [`BodyMode::DynamicBonePos`],
-    /// takes Jolt's world rotation and anchors world translation to the updated parent bone
-    /// (`parent_world * Mat4::from_translation(local_bind_offset)`), then propagates updated
-    /// world matrices to non-physics child bones so scarf/hair tips follow their physics parent.
+    /// Walks precomputed parent-before-child topological order with zero per-frame heap
+    /// allocations. Anchors [`BodyMode::DynamicBonePos`] bones to their updated parent
+    /// and writes the anchored position back into Jolt. For [`BodyMode::Dynamic`] bones,
+    /// clamps separation from their parent to `<= 1.05 * rest_bone_length` and writes back
+    /// to Jolt when clamped to prevent rubber-band stretching. Propagates updated transforms
+    /// to non-physics child bones so scarf/hair tips follow their physics parent.
     pub fn sync_after_physics(
-        &self,
-        world: &JoltPhysicsWorld,
+        &mut self,
+        world: &mut JoltPhysicsWorld,
         skeleton: &Skeleton,
         state: &mut SkeletonState,
     ) {
         let bone_count = skeleton.len();
-        let mut bone_body: Vec<Option<&BoundRigidBody>> = vec![None; bone_count];
-        for body in &self.bodies {
-            if body.mode == BodyMode::Kinematic {
-                continue;
-            }
-            if let Some(bone_idx) = body.bone_index {
-                if bone_idx < bone_count {
-                    bone_body[bone_idx] = Some(body);
-                }
-            }
+        if self.updated_scratch.len() < bone_count {
+            self.updated_scratch.resize(bone_count, false);
         }
+        self.updated_scratch[..bone_count].fill(false);
 
         let bones = skeleton.bones();
-        let mut updated = vec![false; bone_count];
-        for bone_idx in bone_topo_order(skeleton) {
+        for &bone_idx in &self.topo_order {
             if bone_idx >= state.world_matrices.len() || bone_idx >= bone_count {
                 continue;
             }
 
-            if let Some(body) = bone_body[bone_idx] {
+            if let Some(body_idx) = self.bone_to_body.get(bone_idx).copied().flatten() {
+                let body = &self.bodies[body_idx];
                 let Ok((jolt_pos, jolt_rot)) = world.get_body_transform(body.handle) else {
                     continue;
                 };
@@ -402,6 +418,43 @@ impl PmxPhysicsRig {
                     } else {
                         bone_mmd_world.w_axis = state.world_matrices[bone_idx].w_axis;
                     }
+                    if bone_mmd_world.is_finite() {
+                        let anchored_body_pos =
+                            (bone_mmd_world * body.body_in_bone).w_axis.truncate();
+                        if anchored_body_pos.is_finite() {
+                            let _ = world.set_body_transform(
+                                body.handle,
+                                mmd_to_jolt_position(anchored_body_pos),
+                                jolt_rot,
+                            );
+                        }
+                    }
+                } else if body.mode == BodyMode::Dynamic {
+                    if let Some(parent_idx) = bones[bone_idx].parent {
+                        if parent_idx < state.world_matrices.len() {
+                            let parent_pos = state.world_matrices[parent_idx].w_axis.truncate();
+                            let child_pos = bone_mmd_world.w_axis.truncate();
+                            let rest_len = (bones[bone_idx].bind_position
+                                - bones[parent_idx].bind_position)
+                                .length();
+                            let max_len = rest_len * 1.05;
+                            let delta = child_pos - parent_pos;
+                            let dist = delta.length();
+                            if rest_len > 1e-4 && dist.is_finite() && dist > max_len {
+                                let clamped_pos = parent_pos + delta * (max_len / dist);
+                                bone_mmd_world.w_axis = clamped_pos.extend(1.0);
+                                let clamped_body_pos =
+                                    (bone_mmd_world * body.body_in_bone).w_axis.truncate();
+                                if clamped_body_pos.is_finite() {
+                                    let _ = world.set_body_transform(
+                                        body.handle,
+                                        mmd_to_jolt_position(clamped_body_pos),
+                                        jolt_rot,
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if !bone_mmd_world.is_finite() {
@@ -411,10 +464,10 @@ impl PmxPhysicsRig {
                 state.world_matrices[bone_idx] = bone_mmd_world;
                 let bind_pos = bones[bone_idx].bind_position;
                 state.skin_matrices[bone_idx] = bone_mmd_world * Mat4::from_translation(-bind_pos);
-                updated[bone_idx] = true;
+                self.updated_scratch[bone_idx] = true;
             } else if let Some(parent_idx) = bones[bone_idx].parent {
-                if parent_idx < updated.len()
-                    && updated[parent_idx]
+                if parent_idx < bone_count
+                    && self.updated_scratch[parent_idx]
                     && parent_idx < state.world_matrices.len()
                 {
                     let local_bind_offset =
@@ -438,7 +491,7 @@ impl PmxPhysicsRig {
                     let bind_pos = bones[bone_idx].bind_position;
                     state.skin_matrices[bone_idx] =
                         bone_mmd_world * Mat4::from_translation(-bind_pos);
-                    updated[bone_idx] = true;
+                    self.updated_scratch[bone_idx] = true;
                 }
             }
         }

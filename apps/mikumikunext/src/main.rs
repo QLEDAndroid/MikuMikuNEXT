@@ -197,7 +197,7 @@ impl App {
         }
 
         if self.physics_enabled {
-            if let (Some(world), Some(rig)) = (&mut self.physics_world, &self.physics_rig) {
+            if let (Some(world), Some(rig)) = (&mut self.physics_world, &mut self.physics_rig) {
                 let t_phys = Instant::now();
                 let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, false);
                 solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);

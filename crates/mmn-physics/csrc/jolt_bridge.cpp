@@ -209,8 +209,8 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 8;
-        phys_settings.mNumPositionSteps = 4;
+        phys_settings.mNumVelocitySteps = 6;
+        phys_settings.mNumPositionSteps = 2;
         phys_settings.mBaumgarte = 0.35f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
@@ -293,19 +293,20 @@ bool mmn_jolt_world_add_body(
 
     const bool is_dynamic = (desc->motion_type == MMN_MOTION_DYNAMIC);
     const JPH::EMotionType motion = is_dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic;
-    const JPH::ObjectLayer layer = is_dynamic ? Layers::MOVING : Layers::NON_MOVING;
+    // Keep both Dynamic and Kinematic bodies in Layers::MOVING to avoid thrashing NON_MOVING broadphase.
+    const JPH::ObjectLayer layer = Layers::MOVING;
 
     const JPH::RVec3 pos(desc->position[0], desc->position[1], desc->position[2]);
     const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
 
     JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
-    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 0.8f);
-    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 0.8f);
+    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 8.0f);
+    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 8.0f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
-    settings.mMaxLinearVelocity = 25.0f;
-    settings.mMaxAngularVelocity = 20.0f;
-    settings.mAllowSleeping = false;
+    settings.mMaxLinearVelocity = 6.0f;
+    settings.mMaxAngularVelocity = 8.0f;
+    settings.mAllowSleeping = true;
 
     if (is_dynamic) {
         const float mass = std::max(desc->mass, 1e-4f);

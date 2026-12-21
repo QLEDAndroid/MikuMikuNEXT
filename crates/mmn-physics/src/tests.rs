@@ -283,7 +283,7 @@ fn pmx_rig_sync_before_and_after_physics() {
     }];
 
     let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
-    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
     assert_eq!(rig.body_count(), 2);
     assert_eq!(rig.joint_count(), 1);
 
@@ -299,7 +299,7 @@ fn pmx_rig_sync_before_and_after_physics() {
 
     rig.sync_before_physics(&mut world, &state);
     world.step(1.0 / 30.0);
-    rig.sync_after_physics(&world, &skeleton, &mut state);
+    rig.sync_after_physics(&mut world, &skeleton, &mut state);
 
     assert!(state.world_matrices[1].is_finite());
     assert!(state.skin_matrices[1].is_finite());
@@ -450,7 +450,7 @@ fn thousand_frame_skirt_and_twintail_stress_test() {
 
     let skeleton = Skeleton::new(bones).unwrap();
     let mut world = JoltPhysicsWorld::new(PhysicsConfig::offline_120hz()).unwrap();
-    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
     assert_eq!(rig.body_count(), 24);
     assert_eq!(rig.joint_count(), 20);
 
@@ -472,7 +472,7 @@ fn thousand_frame_skirt_and_twintail_stress_test() {
         for _ in 0..4 {
             world.step_single();
         }
-        rig.sync_after_physics(&world, &skeleton, &mut state);
+        rig.sync_after_physics(&mut world, &skeleton, &mut state);
 
         let pelvis_pos = state.world_position(0);
         for (i, wm) in state.world_matrices.iter().enumerate() {
@@ -922,7 +922,7 @@ fn spinning_dancing_root_dynamic_and_dynamic_bone_pos_chains_stay_bounded() {
 
     let skeleton = Skeleton::new(bones).unwrap();
     let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
-    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
 
     let mut poses = vec![BonePose::default(); skeleton.len()];
     let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
@@ -940,7 +940,7 @@ fn spinning_dancing_root_dynamic_and_dynamic_bone_pos_chains_stay_bounded() {
         for _ in 0..2 {
             world.step_single();
         }
-        rig.sync_after_physics(&world, &skeleton, &mut state);
+        rig.sync_after_physics(&mut world, &skeleton, &mut state);
 
         let root_pos = state.world_position(0);
         for (i, wm) in state.world_matrices.iter().enumerate() {
@@ -1237,7 +1237,7 @@ fn dynamic_bone_pos_chain_hangs_downward_and_stays_anchored() {
 
     let skeleton = Skeleton::new(bones).unwrap();
     let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
-    let rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
 
     let poses = vec![BonePose::default(); skeleton.len()];
     let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
@@ -1247,7 +1247,7 @@ fn dynamic_bone_pos_chain_hangs_downward_and_stays_anchored() {
     for _ in 0..180 {
         rig.sync_before_physics(&mut world, &state);
         world.step_single();
-        rig.sync_after_physics(&world, &skeleton, &mut state);
+        rig.sync_after_physics(&mut world, &skeleton, &mut state);
     }
 
     // Root must not drift downward; scarf_0 must stay anchored at neck.
@@ -1279,4 +1279,108 @@ fn dynamic_bone_pos_chain_hangs_downward_and_stays_anchored() {
         tip_pos.y < root_pos.y - 2.0 && cos_angle > 25.0_f32.to_radians().cos(),
         "DynamicBonePos scarf did not hang downward: root={root_pos}, tip={tip_pos}, cos={cos_angle}"
     );
+}
+
+#[test]
+fn fast_kinematic_spin_keeps_mixed_chain_bounded_without_stretching() {
+    // 180-degree spin in 3 frames over a 4-link mixed Dynamic + DynamicBonePos chain.
+    let link_len = 1.5f32;
+    let mut bones = vec![BoneDef::new("head", None, Vec3::new(0.0, 15.0, 0.0))];
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "head_rb".into(),
+        name_universal: "head_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xFFFC,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.6, 0.0, 0.0],
+        position: [0.0, 15.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.2,
+        angular_damping: 0.2,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0, // Kinematic
+    }];
+    let mut pmx_joints = Vec::new();
+
+    // Links 0, 2: DynamicBonePos (mode 2); Links 1, 3: Dynamic (mode 1).
+    for i in 0..4usize {
+        let mode = if i % 2 == 0 { 2u8 } else { 1u8 };
+        let y = 15.0 - (i as f32 + 1.0) * link_len;
+        let anchor_y = 15.0 - i as f32 * link_len;
+        bones.push(BoneDef::new(
+            format!("strand_{i}"),
+            Some(i),
+            Vec3::new(0.0, y, 0.0),
+        ));
+        pmx_bodies.push(PmxRigidBody {
+            name_local: format!("strand_{i}_rb"),
+            name_universal: format!("strand_{i}_rb"),
+            bone: Some((i + 1) as u32),
+            group: 1,
+            non_collision_mask: 0xFFFC,
+            shape: RIGID_BODY_SHAPE_BOX,
+            size: [0.25, link_len * 0.5, 0.25],
+            position: [0.0, y + link_len * 0.5, 0.0],
+            rotation: [0.0; 3],
+            mass: 0.5,
+            linear_damping: 0.8,
+            angular_damping: 0.8,
+            restitution: 0.0,
+            friction: 0.5,
+            mode,
+        });
+        pmx_joints.push(PmxJoint {
+            name_local: format!("strand_{i}_j"),
+            name_universal: format!("strand_{i}_j"),
+            joint_type: 0,
+            rigid_body_a: i as u32,
+            rigid_body_b: (i + 1) as u32,
+            position: [0.0, anchor_y, 0.0],
+            rotation: [0.0; 3],
+            position_min: [0.0; 3],
+            position_max: [0.0; 3],
+            rotation_min: [-0.8, -0.5, -0.8],
+            rotation_max: [0.8, 0.5, 0.8],
+            position_spring: [0.0; 3],
+            rotation_spring: [6.0; 3],
+        });
+    }
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+
+    let mut poses = vec![BonePose::default(); skeleton.len()];
+    let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
+    rig.reset_to_pose(&mut world, &state);
+
+    for frame in 0..30u32 {
+        // 180 deg spin over frames 0..3, then hold/settle.
+        let yaw = if frame < 3 {
+            std::f32::consts::PI * ((frame + 1) as f32 / 3.0)
+        } else {
+            std::f32::consts::PI
+        };
+        poses[0].rotation = Quat::from_rotation_y(yaw);
+        skeleton
+            .evaluate_fk_into(&poses, &mut state, false)
+            .unwrap();
+        rig.sync_before_physics_with_dt(&mut world, &state, 1.0 / 60.0);
+        world.step_single();
+        rig.sync_after_physics(&mut world, &skeleton, &mut state);
+
+        for i in 1..skeleton.len() {
+            let wm = state.world_matrices[i];
+            assert!(wm.is_finite(), "non-finite bone {i} at frame {frame}");
+            let seg_len = (state.world_position(i) - state.world_position(i - 1)).length();
+            assert!(
+                seg_len <= link_len * 1.08,
+                "bone {i} stretched at frame {frame}: len={seg_len} > {}",
+                link_len * 1.08
+            );
+        }
+    }
 }
