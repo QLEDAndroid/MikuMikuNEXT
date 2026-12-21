@@ -687,7 +687,7 @@ fn run_offline_render(
         gravity_y: -9.81,
         enable_soft_body: false,
     })?;
-    let phys_rig = if let Some(m) = &pmx_opt {
+    let mut phys_rig = if let Some(m) = &pmx_opt {
         if !m.rigid_bodies.is_empty() {
             Some(PmxPhysicsRig::from_pmx(
                 &mut phys_world,
@@ -908,7 +908,7 @@ fn run_qa(
         gravity_y: -9.81,
         enable_soft_body: false,
     })?;
-    let phys_rig = if let Some(m) = &pmx_opt {
+    let mut phys_rig = if let Some(m) = &pmx_opt {
         if !m.rigid_bodies.is_empty() {
             Some(PmxPhysicsRig::from_pmx(
                 &mut phys_world,
