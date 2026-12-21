@@ -1,0 +1,12 @@
+id = "pdmm-toon"
+name = "Project DIVA MegaMix Toon"
+version = "0.1.0"
+license = "MIT"
+description = "Crisp stepped cel/toon anime shader pack with stylized specular bands, cool shadow tint, rim lighting, and clean outlines."
+shaders = ["main.wgsl"]
+
+[entry_points]
+vs_main = "vs_main"
+fs_main = "fs_main"
+vs_edge = "vs_edge"
+fs_edge = "fs_edge"

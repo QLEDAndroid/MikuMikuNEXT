@@ -12,7 +12,8 @@ use mmn_core::{
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
 use mmn_render::{
-    wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene, ShaderMode,
+    wgpu, EmdDocument, GpuScene, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext,
+    RenderScene,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -33,9 +34,15 @@ struct Args {
     /// Enable live 60 Hz Jolt physics (default: true for PMX models)
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     physics: bool,
-    /// Shading pipeline: `toon` (fast baseline) or `raycast` (built-in PBR/NPR)
+    /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
     #[arg(long, default_value = "toon")]
-    shader: ShaderMode,
+    shader: String,
+    /// Optional `.emd` per-model effect assignment file
+    #[arg(long)]
+    emd: Option<PathBuf>,
+    /// Optional `.mmnmat` TOML sidecar override file
+    #[arg(long)]
+    mmnmat: Option<PathBuf>,
 }
 
 struct GpuViewport {
@@ -81,7 +88,7 @@ struct App {
     poses_buf: Vec<BonePose>,
     morph_weights_buf: Vec<f32>,
     physics_enabled: bool,
-    shader_mode: ShaderMode,
+    shader_spec: String,
     playing: bool,
     current_frame: f32,
     last_tick: Option<Instant>,
@@ -103,7 +110,7 @@ impl App {
         loaded: LoadedModel,
         motion: Option<IndexedMotion>,
         physics_enabled: bool,
-        shader_mode: ShaderMode,
+        shader_spec: String,
     ) -> Self {
         let aspect = 1280.0 / 720.0;
         let camera = if loaded.has_model {
@@ -129,7 +136,7 @@ impl App {
             poses_buf: vec![BonePose::default(); bone_len],
             morph_weights_buf: vec![0.0; morph_len],
             physics_enabled,
-            shader_mode,
+            shader_spec,
             playing,
             current_frame: 0.0,
             last_tick: None,
@@ -164,11 +171,16 @@ impl App {
             return;
         };
 
+        let prev_frame = self.current_frame;
+        let mut looped = false;
         if self.playing {
             if let Some(m) = &self.motion {
                 if m.max_frame > 0 {
                     self.current_frame =
                         (self.current_frame + dt * 30.0) % (m.max_frame as f32 + 1.0);
+                    if self.current_frame < prev_frame {
+                        looped = true;
+                    }
                 }
             }
         }
@@ -189,7 +201,11 @@ impl App {
                 let t_phys = Instant::now();
                 let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, false);
                 solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
-                rig.sync_before_physics(world, &self.skeleton_state);
+                if looped {
+                    rig.reset_to_pose(world, &self.skeleton_state);
+                } else {
+                    rig.sync_before_physics(world, &self.skeleton_state);
+                }
                 // Cap live viewport physics to 1 fixed 60 Hz step per rendered frame (no spiral of death).
                 world.step_single();
                 rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
@@ -281,7 +297,10 @@ impl ApplicationHandler for App {
             };
 
         eprintln!("GPU adapter: {}", ctx.adapter_summary());
-        let renderer = MmdRenderer::new(&ctx, config.format).with_shader_mode(self.shader_mode);
+        let mut renderer = MmdRenderer::new(&ctx, config.format);
+        if let Err(err) = renderer.apply_shader_spec(&ctx, &self.shader_spec) {
+            eprintln!("Warning: {err}; falling back to built-in toon shader.");
+        }
         let gpu_scene = renderer.upload_scene(&ctx, &self.scene);
         let msaa_view = create_msaa_view(
             &ctx.device,
@@ -841,7 +860,17 @@ fn sample_indexed_morphs(tracks: &[(usize, Vec<(u32, f32)>)], frame: f32, out: &
 fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
-    let loaded = load_model(args.model.as_deref(), args.physics)?;
+    let mut loaded = load_model(args.model.as_deref(), args.physics)?;
+    if let Some(emd_path) = &args.emd {
+        let doc = EmdDocument::load(emd_path)
+            .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
+        loaded.scene.apply_emd(&doc, emd_path.parent());
+    }
+    if let Some(mat_path) = &args.mmnmat {
+        let sidecar = MaterialSidecar::load_from_path(mat_path)
+            .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
+        loaded.scene.apply_mmnmat(&sidecar);
+    }
     let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
     let event_loop = EventLoop::new()?;
     let mut app = App::new(loaded, motion, args.physics, args.shader);

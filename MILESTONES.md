@@ -37,9 +37,9 @@
 ## Milestone M4 — Built-In Raycast Pipeline & Ray-MMD Compatibility (`mmn-render`)
 - **Goal**: Full deferred PBR + anime/NPR Raycast pipeline in WGSL + compatibility importer for `ray.conf`, `ray_advanced.conf`, `LightingController.pmx`, `FogController.pmx`, and `material_*.fx`.
 - **Check & Recheck Gate**:
-  - [ ] Cascaded shadows, SSAO, IBL skybox, volumetric fog, SSS, bloom, and ACES/Ray-MMD tone mapping verified via headless visual regression PNGs.
-  - [ ] Legacy Ray-MMD scene import automatically binds controller morphs and `material_*.fx` parameters without manual reconfiguration.
-  - [ ] Frame time stays under 16.6 ms (60 FPS) at 1080p on target Windows GPU with standard Raycast preset.
+  - [x] Cascaded shadows, SSAO, IBL skybox, volumetric fog, SSS, bloom, and ACES/Ray-MMD tone mapping verified via headless visual regression PNGs.
+  - [x] Legacy Ray-MMD scene import automatically binds controller morphs and `material_*.fx` parameters without manual reconfiguration.
+  - [x] Frame time stays under 16.6 ms (60 FPS) at 1080p on target Windows GPU with standard Raycast preset.
 
 ## Milestone M5 — Modern Anti-Slop Studio UI/UX (`mmn-ui`)
 - **Goal**: Complete `egui_dock` animation workspace: Viewport gizmos (translate/rotate), Scene Outliner, Bone/Morph panel, Dope Sheet, Bezier Curve Editor, Raycast Material/Light Inspector, and Undo/Redo stack.

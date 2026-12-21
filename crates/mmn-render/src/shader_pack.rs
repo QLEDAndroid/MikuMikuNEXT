@@ -22,6 +22,21 @@ pub enum MaterialClass {
     Metal,
 }
 
+impl MaterialClass {
+    /// Stable numeric ID passed in `MaterialUniform.flags_edge_scale.w`.
+    pub fn id_number(self) -> u8 {
+        match self {
+            Self::Default => 0,
+            Self::Skin => 1,
+            Self::Hair => 2,
+            Self::Cloth => 3,
+            Self::Tights => 4,
+            Self::Eye => 5,
+            Self::Metal => 6,
+        }
+    }
+}
+
 /// Engine-canonical material IR decoupling PMX/PMD/.emm/.emd/.fx sources from WGSL packs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MmnMaterial {
@@ -304,6 +319,52 @@ pub fn validate_shader_pack_dir(dir: &Path) -> Result<ShaderPackReport, ShaderPa
         license: manifest.license,
         validated_shaders,
     })
+}
+
+/// Validates and loads combined WGSL source from a standalone shader pack directory.
+pub fn load_pack_wgsl_source(dir: &Path) -> Result<(ShaderPackManifest, String), ShaderPackError> {
+    let manifest = ShaderPackManifest::load_from_dir(dir)?;
+    let mut combined = String::new();
+
+    for rel in &manifest.shaders {
+        let shader_path = dir.join(rel);
+        if !shader_path.exists() {
+            return Err(ShaderPackError::MissingShader(shader_path));
+        }
+        let source = std::fs::read_to_string(&shader_path)?;
+        validate_wgsl_source(rel, &source)?;
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(&source);
+    }
+
+    Ok((manifest, combined))
+}
+
+/// Resolves a `--shader` pack ID or custom directory path into an existing pack directory.
+pub fn resolve_shader_pack_dir(spec: &str) -> Option<PathBuf> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let direct = PathBuf::from(trimmed);
+    if direct.is_dir() && direct.join("pack.toml").exists() {
+        return Some(direct);
+    }
+    let rel_shaders = PathBuf::from("shaders").join(trimmed);
+    if rel_shaders.is_dir() && rel_shaders.join("pack.toml").exists() {
+        return Some(rel_shaders);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let exe_shaders = exe_dir.join("shaders").join(trimmed);
+            if exe_shaders.is_dir() && exe_shaders.join("pack.toml").exists() {
+                return Some(exe_shaders);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

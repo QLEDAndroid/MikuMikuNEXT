@@ -6,6 +6,9 @@ use mmn_core::SkeletonState;
 use mmn_formats::pmd::PmdModel;
 use mmn_formats::pmx::{PmxModel, PmxMorphKind, PmxSkin, PmxToon};
 
+use crate::mme_adapter::{classify_material_name, extract_fx_params, EmdDocument, MaterialSidecar};
+use crate::shader_pack::MaterialClass;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct BaseVertex {
@@ -16,6 +19,9 @@ pub struct BaseVertex {
     pub weights: [f32; 4],
 }
 
+use crate::mme_adapter::{classify_material_name, extract_fx_params, EmdDocument, MaterialSidecar};
+use crate::shader_pack::MaterialClass;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct SkinnedVertex {
@@ -23,6 +29,9 @@ pub struct SkinnedVertex {
     pub normal_pad: [f32; 4],
     pub uv_pad: [f32; 4],
 }
+
+use crate::mme_adapter::{classify_material_name, extract_fx_params, EmdDocument, MaterialSidecar};
+use crate::shader_pack::MaterialClass;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -36,6 +45,8 @@ pub struct MaterialUniform {
 
 #[derive(Debug, Clone)]
 pub struct RenderMaterial {
+    pub name: String,
+    pub material_class: MaterialClass,
     pub diffuse: [f32; 4],
     pub specular: [f32; 3],
     pub specularity: f32,
@@ -80,7 +91,7 @@ impl RenderMaterial {
                 self.edge_scale,
                 if self.draw_edge { 1.0 } else { 0.0 },
                 if self.sphere_path.is_some() { 1.0 } else { 0.0 },
-                0.0,
+                self.material_class.id_number() as f32,
             ],
         }
     }
@@ -155,7 +166,21 @@ impl RenderScene {
                 PmxToon::Texture(idx) => (resolve_tex(idx), None),
                 PmxToon::Internal(idx) => (None, Some(idx)),
             };
+            let mat_name = if !mat.name_local.is_empty() {
+                mat.name_local.clone()
+            } else {
+                mat.name_english.clone()
+            };
+            let tex_hint = resolve_tex(mat.texture)
+                .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
+                .unwrap_or_default();
+            let auto_class = match classify_material_name(&mat_name) {
+                MaterialClass::Default if !tex_hint.is_empty() => classify_material_name(&tex_hint),
+                other => other,
+            };
             materials.push(RenderMaterial {
+                name: mat_name,
+                material_class: auto_class,
                 diffuse: srgb4_to_linear(mat.diffuse),
                 specular: srgb3_to_linear(mat.specular),
                 specularity: mat.specularity,
@@ -264,7 +289,10 @@ impl RenderScene {
                 (None, None)
             };
 
+            let auto_class = classify_material_name(&mat.texture);
             materials.push(RenderMaterial {
+                name: format!("mat_{}", materials.len()),
+                material_class: auto_class,
                 diffuse: srgb4_to_linear(mat.diffuse),
                 specular: srgb3_to_linear(mat.specular),
                 specularity: mat.shininess,
@@ -334,6 +362,8 @@ impl RenderScene {
             vertices,
             indices: vec![0, 1, 2, 0, 2, 3],
             materials: vec![RenderMaterial {
+                name: "placeholder_floor".to_string(),
+                material_class: MaterialClass::Default,
                 diffuse: [0.22, 0.25, 0.30, 1.0],
                 specular: [0.1, 0.1, 0.1],
                 specularity: 8.0,
@@ -383,6 +413,66 @@ impl RenderScene {
                 }
             }
         }
+    }
+
+    /// Applies non-destructive `.mmnmat` TOML sidecar overrides onto matching materials.
+    pub fn apply_mmnmat(&mut self, sidecar: &MaterialSidecar) -> usize {
+        let mut applied = 0usize;
+        for mat in &mut self.materials {
+            let Some(ov) = sidecar.materials.get(&mat.name) else {
+                continue;
+            };
+            if let Some(c) = ov.class {
+                mat.material_class = c;
+            }
+            if let Some(p) = &ov.albedo_tex {
+                mat.texture_path = Some(PathBuf::from(p));
+            }
+            if let Some(v) = ov.double_sided {
+                mat.double_sided = v;
+            }
+            if let Some(v) = ov.draw_edge {
+                mat.draw_edge = v;
+            }
+            if let Some(v) = ov.edge_scale {
+                mat.edge_scale = v.max(0.0);
+            }
+            applied += 1;
+        }
+        applied
+    }
+
+    /// Applies declarative `.fx` parameter overrides referenced by an `.emd` file.
+    pub fn apply_emd(&mut self, emd: &EmdDocument, base_dir: Option<&Path>) -> usize {
+        let mut applied = 0usize;
+        for (idx, mat) in self.materials.iter_mut().enumerate() {
+            let Some(rel_fx) = emd.effect_for_subset(idx) else {
+                continue;
+            };
+            let fx_path = match base_dir {
+                Some(dir) => dir.join(rel_fx),
+                None => PathBuf::from(rel_fx),
+            };
+            let Ok(src) = std::fs::read_to_string(&fx_path) else {
+                continue;
+            };
+            let params = extract_fx_params(&src);
+            let fx_dir = fx_path.parent();
+            if let Some(p) = &params.albedo_map {
+                mat.texture_path = Some(match fx_dir {
+                    Some(d) => d.join(p),
+                    None => p.clone(),
+                });
+            }
+            if let Some(p) = &params.toon_threshold_map {
+                mat.toon_path = Some(match fx_dir {
+                    Some(d) => d.join(p),
+                    None => p.clone(),
+                });
+            }
+            applied += 1;
+        }
+        applied
     }
 }
 

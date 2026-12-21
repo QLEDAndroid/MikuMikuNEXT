@@ -31,8 +31,9 @@ pub use pollster;
 pub use renderer::{GpuScene, MmdRenderer};
 pub use scene::{partition_material_draws, BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
 pub use shader_pack::{
-    validate_shader_pack_dir, validate_wgsl_source, MaterialClass, MmnMaterial, ShaderPackError,
-    ShaderPackManifest, ShaderPackRegistry, ShaderPackReport,
+    load_pack_wgsl_source, resolve_shader_pack_dir, validate_shader_pack_dir, validate_wgsl_source,
+    MaterialClass, MmnMaterial, ShaderPackError, ShaderPackManifest, ShaderPackRegistry,
+    ShaderPackReport,
 };
 pub use texture::{
     compute_has_alpha, decode_dds, decode_gif, decode_texture_bytes, load_texture_file,
@@ -253,6 +254,8 @@ mod tests {
             vertices,
             indices: vec![0, 1, 2, 0, 2, 3],
             materials: vec![RenderMaterial {
+                name: "quad".to_string(),
+                material_class: MaterialClass::Cloth,
                 diffuse: [0.2, 0.85, 0.75, 1.0],
                 specular: [0.2, 0.2, 0.2],
                 specularity: 16.0,
@@ -500,6 +503,8 @@ mod tests {
     #[test]
     fn opaque_and_transparent_partition_preserves_mmd_draw_order() {
         let base = RenderMaterial {
+            name: "mat".to_string(),
+            material_class: MaterialClass::Default,
             diffuse: [1.0, 1.0, 1.0, 1.0],
             specular: [0.0; 3],
             specularity: 1.0,
@@ -570,6 +575,8 @@ mod tests {
             indices: vec![0, 1, 2, 0, 2, 3],
             materials: vec![
                 RenderMaterial {
+                    name: "ray_quad".to_string(),
+                    material_class: MaterialClass::Cloth,
                     diffuse: [0.25, 0.78, 0.82, 1.0],
                     specular: [0.4, 0.4, 0.4],
                     specularity: 24.0,
@@ -588,6 +595,8 @@ mod tests {
                 },
                 // Zero-alpha hidden expression material must be skipped cleanly.
                 RenderMaterial {
+                    name: "hidden_exp".to_string(),
+                    material_class: MaterialClass::Default,
                     diffuse: [1.0, 0.0, 0.0, 0.0],
                     specular: [0.0; 3],
                     specularity: 1.0,
@@ -628,6 +637,48 @@ mod tests {
         assert_ne!(
             center, corner,
             "expected Raycast quad at center ({center:?}) to differ from background ({corner:?})"
+        );
+    }
+
+    #[test]
+    fn all_five_shader_packs_validate_and_render_headless() {
+        let pack_ids = [
+            "pdaft-ft",
+            "pdmm-toon",
+            "pdx-f2nd",
+            "pjsk-sekai",
+            "template-pack",
+        ];
+        let shaders_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("shaders");
+
+        let ctx = RenderContext::new_headless().expect("headless wgpu context");
+        ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let scene = RenderScene::placeholder_scene();
+        let gpu_scene = renderer.upload_scene(&ctx, &scene);
+        let camera = OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, 1.0);
+
+        for id in pack_ids {
+            let dir = shaders_root.join(id);
+            let report =
+                validate_shader_pack_dir(&dir).unwrap_or_else(|e| panic!("{id} validate: {e}"));
+            assert_eq!(report.id, id);
+            renderer
+                .load_shader_pack_from_dir(&ctx, &dir)
+                .unwrap_or_else(|e| panic!("{id} load: {e}"));
+            let img = renderer
+                .render_to_image(&ctx, &gpu_scene, &camera, 64, 64)
+                .unwrap_or_else(|e| panic!("{id} render: {e}"));
+            assert_eq!(img.dimensions(), (64, 64));
+        }
+
+        let validation_err = pollster::block_on(ctx.device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "unexpected wgpu validation error across shader packs: {validation_err:?}"
         );
     }
 }

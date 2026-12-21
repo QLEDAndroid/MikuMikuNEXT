@@ -10,6 +10,7 @@ use crate::camera::OrbitCamera;
 use crate::context::{RenderContext, RenderError};
 use crate::mme_adapter::ControllerUniforms;
 use crate::scene::{BaseVertex, RenderScene, SkinnedVertex};
+use crate::shader_pack::{load_pack_wgsl_source, resolve_shader_pack_dir, ShaderPackError};
 use crate::{RaycastSettings, ShaderMode};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -102,6 +103,8 @@ pub struct MmdRenderer {
     raycast_transparent_cull_back: wgpu::RenderPipeline,
     raycast_transparent_cull_none: wgpu::RenderPipeline,
     raycast_edge_pipeline: wgpu::RenderPipeline,
+    raycast_layout: wgpu::PipelineLayout,
+    shadow_pass_layout: wgpu::PipelineLayout,
     material_bgl: wgpu::BindGroupLayout,
     camera_buf: wgpu::Buffer,
     camera_bg: wgpu::BindGroup,
@@ -605,6 +608,8 @@ impl MmdRenderer {
             raycast_transparent_cull_back,
             raycast_transparent_cull_none,
             raycast_edge_pipeline,
+            raycast_layout,
+            shadow_pass_layout,
             material_bgl,
             camera_buf,
             camera_bg,
@@ -636,6 +641,165 @@ impl MmdRenderer {
 
     pub fn set_controller_uniforms(&mut self, uniforms: ControllerUniforms) {
         self.controller_uniforms = uniforms;
+    }
+
+    /// Compiles and activates a standalone WGSL shader pack directory at runtime.
+    pub fn load_shader_pack_from_dir(
+        &mut self,
+        ctx: &RenderContext,
+        pack_dir: &Path,
+    ) -> Result<(), ShaderPackError> {
+        let (manifest, wgsl_src) = load_pack_wgsl_source(pack_dir)?;
+        let device = &ctx.device;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(&format!("mmn-pack-{}", manifest.id)),
+            source: wgpu::ShaderSource::Wgsl(wgsl_src.into()),
+        });
+        let vertex_attrs = wgpu::vertex_attr_array![
+            0 => Float32x4,
+            1 => Float32x4,
+            2 => Float32x4
+        ];
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SkinnedVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &vertex_attrs,
+        };
+        let vs_main = manifest.entry_points.vs_main.as_str();
+        let fs_main = manifest.entry_points.fs_main.as_str();
+        let vs_edge = manifest.entry_points.vs_edge.as_deref().unwrap_or("vs_edge");
+        let fs_edge = manifest.entry_points.fs_edge.as_deref().unwrap_or("fs_edge");
+
+        self.raycast_shadow_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(&format!("mmn-pack-shadow-{}", manifest.id)),
+                layout: Some(&self.shadow_pass_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_shadow"),
+                    buffers: std::slice::from_ref(&vertex_layout),
+                    compilation_options: Default::default(),
+                },
+                fragment: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Cw,
+                    cull_mode: None,
+                    unclipped_depth: false,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 1.5,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+        self.raycast_opaque_cull_back = create_render_pipeline(
+            device,
+            &format!("mmn-pack-opaque-back-{}", manifest.id),
+            &self.raycast_layout,
+            &shader,
+            vs_main,
+            fs_main,
+            vertex_layout.clone(),
+            self.color_format,
+            Some(wgpu::Face::Back),
+            self.sample_count,
+            None,
+            true,
+        );
+        self.raycast_opaque_cull_none = create_render_pipeline(
+            device,
+            &format!("mmn-pack-opaque-none-{}", manifest.id),
+            &self.raycast_layout,
+            &shader,
+            vs_main,
+            fs_main,
+            vertex_layout.clone(),
+            self.color_format,
+            None,
+            self.sample_count,
+            None,
+            true,
+        );
+        self.raycast_transparent_cull_back = create_render_pipeline(
+            device,
+            &format!("mmn-pack-trans-back-{}", manifest.id),
+            &self.raycast_layout,
+            &shader,
+            vs_main,
+            fs_main,
+            vertex_layout.clone(),
+            self.color_format,
+            Some(wgpu::Face::Back),
+            self.sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        self.raycast_transparent_cull_none = create_render_pipeline(
+            device,
+            &format!("mmn-pack-trans-none-{}", manifest.id),
+            &self.raycast_layout,
+            &shader,
+            vs_main,
+            fs_main,
+            vertex_layout.clone(),
+            self.color_format,
+            None,
+            self.sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        self.raycast_edge_pipeline = create_render_pipeline(
+            device,
+            &format!("mmn-pack-edge-{}", manifest.id),
+            &self.raycast_layout,
+            &shader,
+            vs_edge,
+            fs_edge,
+            vertex_layout,
+            self.color_format,
+            Some(wgpu::Face::Front),
+            self.sample_count,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            true,
+        );
+        self.shader_mode = ShaderMode::Raycast;
+        Ok(())
+    }
+
+    /// Applies a `--shader` spec: `toon`, `raycast`, pack ID in `shaders/`, or custom dir path.
+    pub fn apply_shader_spec(&mut self, ctx: &RenderContext, spec: &str) -> Result<(), String> {
+        match spec.trim().to_ascii_lowercase().as_str() {
+            "toon" => {
+                self.shader_mode = ShaderMode::Toon;
+                Ok(())
+            }
+            "raycast" => {
+                self.shader_mode = ShaderMode::Raycast;
+                Ok(())
+            }
+            _ => {
+                let pack_dir = resolve_shader_pack_dir(spec).ok_or_else(|| {
+                    format!(
+                        "unknown shader '{spec}' (expected 'toon', 'raycast', a pack ID in shaders/, or a pack directory)"
+                    )
+                })?;
+                self.load_shader_pack_from_dir(ctx, &pack_dir)
+                    .map_err(|e| format!("failed to load shader pack '{spec}': {e}"))
+            }
+        }
     }
 
     pub fn upload_scene(&self, ctx: &RenderContext, scene: &RenderScene) -> GpuScene {

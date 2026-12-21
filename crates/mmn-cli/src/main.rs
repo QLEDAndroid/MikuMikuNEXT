@@ -17,7 +17,9 @@ use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{
     bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig,
 };
-use mmn_render::{wgpu, MmdRenderer, OrbitCamera, RenderContext, RenderScene, ShaderMode};
+use mmn_render::{
+    wgpu, EmdDocument, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext, RenderScene,
+};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -48,9 +50,15 @@ enum Commands {
         width: u32,
         #[arg(long, default_value_t = 512)]
         height: u32,
-        /// Shading pipeline: `toon` (fast baseline) or `raycast` (built-in PBR/NPR)
+        /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
         #[arg(long, default_value = "toon")]
-        shader: ShaderMode,
+        shader: String,
+        /// Optional `.emd` per-model effect assignment file
+        #[arg(long)]
+        emd: Option<PathBuf>,
+        /// Optional `.mmnmat` TOML sidecar override file
+        #[arg(long)]
+        mmnmat: Option<PathBuf>,
     },
     /// Bake rigid-body physics for a PMX model into a VMD motion file
     BakePhysics {
@@ -89,9 +97,9 @@ enum Commands {
         width: u32,
         #[arg(long, default_value_t = 540)]
         height: u32,
-        /// Shading pipeline: `toon` (fast baseline) or `raycast` (built-in PBR/NPR)
+        /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
         #[arg(long, default_value = "toon")]
-        shader: ShaderMode,
+        shader: String,
     },
     /// Validate and inspect standalone WGSL shader packs
     Shader {
@@ -129,6 +137,8 @@ fn main() -> Result<()> {
             width,
             height,
             shader,
+            emd,
+            mmnmat,
         } => {
             let bytes = std::fs::read(&model)
                 .with_context(|| format!("failed to read model: {}", model.display()))?;
@@ -136,57 +146,29 @@ fn main() -> Result<()> {
                 .extension()
                 .and_then(|s| s.to_str())
                 .map(|s| s.to_ascii_lowercase());
-            let img = match ext.as_deref() {
+            let mut scene = match ext.as_deref() {
                 Some("pmx") => {
                     let m = pmx::parse(&bytes, &Limits::default())
                         .with_context(|| format!("failed to parse PMX: {}", model.display()))?;
                     let skel = SkeletonState::new(m.bones.len());
-                    mmn_render::render_pmx_snapshot_with_mode(
-                        &m,
-                        &skel,
-                        model.parent(),
-                        width,
-                        height,
-                        shader,
-                    )?
+                    RenderScene::from_pmx(&m, &skel, model.parent())
                 }
                 Some("pmd") => {
                     let m = pmd::parse(&bytes, &Limits::default())
                         .with_context(|| format!("failed to parse PMD: {}", model.display()))?;
                     let skel = SkeletonState::new(m.bones.len());
-                    mmn_render::render_pmd_snapshot_with_mode(
-                        &m,
-                        &skel,
-                        model.parent(),
-                        width,
-                        height,
-                        shader,
-                    )?
+                    RenderScene::from_pmd(&m, &skel, model.parent())
                 }
                 _ => match detect_magic(&bytes) {
                     MmdAssetKind::Pmx => {
                         let m = pmx::parse(&bytes, &Limits::default())?;
                         let skel = SkeletonState::new(m.bones.len());
-                        mmn_render::render_pmx_snapshot_with_mode(
-                            &m,
-                            &skel,
-                            model.parent(),
-                            width,
-                            height,
-                            shader,
-                        )?
+                        RenderScene::from_pmx(&m, &skel, model.parent())
                     }
                     MmdAssetKind::Pmd => {
                         let m = pmd::parse(&bytes, &Limits::default())?;
                         let skel = SkeletonState::new(m.bones.len());
-                        mmn_render::render_pmd_snapshot_with_mode(
-                            &m,
-                            &skel,
-                            model.parent(),
-                            width,
-                            height,
-                            shader,
-                        )?
+                        RenderScene::from_pmd(&m, &skel, model.parent())
                     }
                     _ => bail!(
                         "unsupported model format (expected .pmx or .pmd): {}",
@@ -194,6 +176,28 @@ fn main() -> Result<()> {
                     ),
                 },
             };
+            if let Some(emd_path) = emd {
+                let doc = EmdDocument::load(&emd_path)
+                    .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
+                scene.apply_emd(&doc, emd_path.parent());
+            }
+            if let Some(mat_path) = mmnmat {
+                let sidecar = MaterialSidecar::load_from_path(&mat_path)
+                    .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
+                scene.apply_mmnmat(&sidecar);
+            }
+            let ctx = RenderContext::new_headless()?;
+            let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+            renderer
+                .apply_shader_spec(&ctx, &shader)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            let gpu_scene = renderer.upload_scene(&ctx, &scene);
+            let camera = OrbitCamera::frame_bounds(
+                scene.bounds_min,
+                scene.bounds_max,
+                width as f32 / height.max(1) as f32,
+            );
+            let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)?;
             if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent)?;
             }
@@ -203,7 +207,7 @@ fn main() -> Result<()> {
                 "Saved {}x{} {} snapshot to {}",
                 width,
                 height,
-                shader.as_str(),
+                shader,
                 out.display()
             );
         }
@@ -291,7 +295,7 @@ fn main() -> Result<()> {
                 video.as_deref(),
                 width,
                 height,
-                shader,
+                &shader,
             )?;
         }
         Commands::Shader { command } => match command {
@@ -516,7 +520,7 @@ fn run_qa(
     video_path: Option<&std::path::Path>,
     width: u32,
     height: u32,
-    shader_mode: ShaderMode,
+    shader_spec: &str,
 ) -> Result<()> {
     let model_bytes = std::fs::read(model_path)
         .with_context(|| format!("failed to read model: {}", model_path.display()))?;
@@ -602,8 +606,10 @@ fn run_qa(
 
     std::fs::create_dir_all(out_dir)?;
     let ctx = RenderContext::new_headless()?;
-    let renderer =
-        MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb).with_shader_mode(shader_mode);
+    let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    renderer
+        .apply_shader_spec(&ctx, shader_spec)
+        .map_err(|e| anyhow::anyhow!(e))?;
     let gpu_scene = renderer.upload_scene(&ctx, &render_scene);
     let camera = OrbitCamera::default();
     let adapter_name = ctx.adapter_summary();

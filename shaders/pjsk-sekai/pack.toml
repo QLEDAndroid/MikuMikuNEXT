@@ -1,0 +1,12 @@
+id = "pjsk-sekai"
+name = "Project SEKAI"
+version = "0.1.0"
+license = "MIT"
+description = "Bright mobile-anime WGSL pack featuring UV2 shadow-hint modulation, _H-style shadow tinting, crisp wide rim light, and stylized outline shading."
+shaders = ["main.wgsl"]
+
+[entry_points]
+vs_main = "vs_main"
+fs_main = "fs_main"
+vs_edge = "vs_edge"
+fs_edge = "fs_edge"

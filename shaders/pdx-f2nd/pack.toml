@@ -1,0 +1,12 @@
+id = "pdx-f2nd"
+name = "Project DIVA X HD / F2nd"
+version = "0.1.0"
+license = "MIT"
+description = "Half-Lambert anime-console shader pack with warm fake SSS terminator, soft pastel rim lighting, specular sheen, and subtle emissive glow."
+shaders = ["main.wgsl"]
+
+[entry_points]
+vs_main = "vs_main"
+fs_main = "fs_main"
+vs_edge = "vs_edge"
+fs_edge = "fs_edge"

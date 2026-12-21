@@ -235,6 +235,9 @@ fn fix_tga_alpha_descriptor(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+const MAX_DECODE_DIM: u32 = 8192;
+const MAX_GIF_FRAMES: usize = 512;
+
 /// Decodes a multi-frame GIF into RGBA8 frames and millisecond durations.
 pub fn decode_gif(bytes: &[u8]) -> Result<AnimatedTexture, TextureDecodeError> {
     let decoder = GifDecoder::new(Cursor::new(bytes))?;
@@ -242,7 +245,7 @@ pub fn decode_gif(bytes: &[u8]) -> Result<AnimatedTexture, TextureDecodeError> {
     let mut durations_ms = Vec::new();
     let mut total_duration_ms = 0u32;
 
-    for frame_res in decoder.into_frames() {
+    for frame_res in decoder.into_frames().take(MAX_GIF_FRAMES) {
         let frame = frame_res?;
         let (numer, denom) = frame.delay().numer_denom_ms();
         let raw_ms = numer.checked_div(denom).map_or(100, |v| v.max(1));
@@ -251,7 +254,7 @@ pub fn decode_gif(bytes: &[u8]) -> Result<AnimatedTexture, TextureDecodeError> {
 
         let buf = frame.into_buffer();
         let (width, height) = buf.dimensions();
-        if width == 0 || height == 0 {
+        if width == 0 || height == 0 || width > MAX_DECODE_DIM || height > MAX_DECODE_DIM {
             return Err(TextureDecodeError::InvalidDimensions(width, height));
         }
         let rgba = buf.into_raw();
@@ -282,7 +285,7 @@ pub fn decode_dds(bytes: &[u8]) -> Result<DecodedTexture, TextureDecodeError> {
     let dds = Dds::read(Cursor::new(bytes))?;
     let width = dds.get_width();
     let height = dds.get_height();
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || width > MAX_DECODE_DIM || height > MAX_DECODE_DIM {
         return Err(TextureDecodeError::InvalidDimensions(width, height));
     }
 

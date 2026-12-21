@@ -1,0 +1,12 @@
+id = "template-pack"
+name = "Community Starter Template Pack"
+version = "0.1.0"
+license = "MIT"
+description = "Heavily commented MIT starter template for authoring custom MikuMikuNEXT WGSL shader packs."
+shaders = ["main.wgsl"]
+
+[entry_points]
+vs_main = "vs_main"
+fs_main = "fs_main"
+vs_edge = "vs_edge"
+fs_edge = "fs_edge"

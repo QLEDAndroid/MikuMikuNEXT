@@ -14,6 +14,16 @@ use crate::types::{
 };
 use crate::JoltPhysicsWorld;
 
+/// Converts PMX/Bullet per-second retention damping `d` (`(1 - d)^dt` semantics)
+/// into Jolt's continuous exponential damping rate `-ln(1 - d)`.
+#[inline]
+pub fn pmx_damping_to_jolt(d: f32) -> f32 {
+    if !d.is_finite() {
+        return 0.0;
+    }
+    (-(1.0 - d.clamp(0.0, 0.995)).ln()).clamp(0.0, 12.0)
+}
+
 /// Converts an MMD left-handed quaternion into Jolt right-handed space (Z-mirrored).
 #[inline]
 pub fn mmd_quat_to_jolt(q: Quat) -> Quat {
@@ -104,8 +114,8 @@ impl PmxPhysicsRig {
                 rotation: mmd_quat_to_jolt(mmd_rot),
                 mode,
                 mass: rb.mass,
-                linear_damping: rb.linear_damping,
-                angular_damping: rb.angular_damping,
+                linear_damping: pmx_damping_to_jolt(rb.linear_damping),
+                angular_damping: pmx_damping_to_jolt(rb.angular_damping),
                 restitution: rb.restitution,
                 friction: rb.friction,
                 collision_group: rb.group,
@@ -299,12 +309,18 @@ impl PmxPhysicsRig {
                         continue;
                     }
                     let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
-                    let _ = world.move_kinematic(
-                        body.handle,
-                        mmd_to_jolt_position(pos_mmd),
-                        mmd_quat_to_jolt(rot_mmd),
-                        dt,
-                    );
+                    let target_pos = mmd_to_jolt_position(pos_mmd);
+                    let target_rot = mmd_quat_to_jolt(rot_mmd);
+                    let is_jump_cut = world
+                        .get_body_transform(body.handle)
+                        .is_ok_and(|(cur_pos, _)| {
+                            (target_pos - cur_pos).length() > 4.0 * MMD_TO_METERS
+                        });
+                    if is_jump_cut {
+                        let _ = world.reset_body_transform(body.handle, target_pos, target_rot);
+                    } else {
+                        let _ = world.move_kinematic(body.handle, target_pos, target_rot, dt);
+                    }
                 }
                 BodyMode::DynamicBonePos => {
                     // Snap DynamicBonePos body position to its animated bone position each step
@@ -369,5 +385,19 @@ impl PmxPhysicsRig {
             let bind_pos = skeleton.bones()[bone_idx].bind_position;
             state.skin_matrices[bone_idx] = bone_mmd_world * Mat4::from_translation(-bind_pos);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pmx_damping_converts_to_jolt_continuous_rate() {
+        assert!((pmx_damping_to_jolt(0.0) - 0.0).abs() < 1e-6);
+        assert!((pmx_damping_to_jolt(0.5) - 0.693_147_2).abs() < 1e-4);
+        assert!(pmx_damping_to_jolt(0.95) > 2.9);
+        assert!(pmx_damping_to_jolt(1.0) <= 12.0);
+        assert_eq!(pmx_damping_to_jolt(f32::NAN), 0.0);
     }
 }
