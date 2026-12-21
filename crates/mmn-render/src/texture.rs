@@ -108,8 +108,12 @@ pub fn decode_texture_bytes(
     match ext {
         "dds" => Ok(AnimatedTexture::single(decode_dds(bytes)?)),
         "gif" => decode_gif(bytes),
-        _ => {
-            let img = image::load_from_memory(bytes)?.to_rgba8();
+        other => {
+            let img = match image::ImageFormat::from_extension(other) {
+                Some(fmt) => image::load_from_memory_with_format(bytes, fmt)?,
+                None => image::load_from_memory(bytes)?,
+            }
+            .to_rgba8();
             let (width, height) = img.dimensions();
             if width == 0 || height == 0 {
                 return Err(TextureDecodeError::InvalidDimensions(width, height));
