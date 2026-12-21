@@ -15,14 +15,14 @@ use crate::types::{
 use crate::JoltPhysicsWorld;
 
 /// Converts PMX/Bullet per-second retention damping `d` (`(1 - d)^dt` semantics)
-/// into Jolt's continuous exponential damping rate `-ln(1 - d)`, capped at `4.0`
-/// so extreme Bullet values (`0.99+`) do not freeze hair/scarf tails horizontally.
+/// into Jolt's continuous exponential damping rate `-ln(1 - d)`, capped at `6.0`
+/// for calm, weighted MMD-like damping without freezing hair/scarf tails horizontally.
 #[inline]
 pub fn pmx_damping_to_jolt(d: f32) -> f32 {
     if !d.is_finite() {
         return 0.0;
     }
-    (-(1.0 - d.clamp(0.0, 0.995)).ln()).clamp(0.0, 4.0)
+    (-(1.0 - d.clamp(0.0, 0.998)).ln()).clamp(0.0, 6.0)
 }
 
 /// Converts an MMD left-handed quaternion into Jolt right-handed space (Z-mirrored).
@@ -519,7 +519,7 @@ mod tests {
         assert!((pmx_damping_to_jolt(0.0) - 0.0).abs() < 1e-6);
         assert!((pmx_damping_to_jolt(0.5) - std::f32::consts::LN_2).abs() < 1e-4);
         assert!(pmx_damping_to_jolt(0.95) > 2.9);
-        assert!(pmx_damping_to_jolt(1.0) <= 4.0);
+        assert!(pmx_damping_to_jolt(1.0) <= 6.0);
         assert_eq!(pmx_damping_to_jolt(f32::NAN), 0.0);
     }
 }

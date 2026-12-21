@@ -84,7 +84,7 @@ fn boost_saturation(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
 
 fn soft_rolloff(x: vec3<f32>) -> vec3<f32> {
     let p = max(x, vec3<f32>(0.0));
-    return clamp(p / (vec3<f32>(1.0) + max(p - vec3<f32>(0.78), vec3<f32>(0.0)) * 0.85), vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(p / (vec3<f32>(1.0) + max(p - vec3<f32>(0.70), vec3<f32>(0.0)) * 1.25), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @vertex
@@ -118,8 +118,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let h = safe_norm(l + v);
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
-    // Balanced anime saturation boost (gentler on pale skin to preserve blush/detail).
-    let sat_amount = select(1.18, 1.05, cls == 1);
+    // Balanced anime saturation (vibrant teal hair, gentle on skin/blouses to preserve detail).
+    let sat_amount = select(select(1.12, 1.28, cls == 2), 1.04, cls == 1);
     var albedo = boost_saturation(tex.rgb * material.diffuse.rgb, sat_amount);
     let env_mode = i32(material.ambient_env.w + 0.5);
     var sphere_add = vec3<f32>(0.0);
@@ -130,7 +130,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         if env_mode == 1 {
             albedo = albedo * srgb;
         } else {
-            sphere_add = srgb * 0.65;
+            sphere_add = srgb * 0.28;
         }
     }
 
@@ -138,16 +138,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let has_uv2 = abs(in.uv2.x) + abs(in.uv2.y) > 1e-4;
     let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.3, 0.3), has_uv2);
 
-    // Clean vibrant lavender / soft peach-rose skin shadow band.
+    // Distinct lavender cloth shadow (~0.62 luma) & warm-peach/rose skin shadow (~0.75).
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl_raw = dot(n, l);
     let ndotl = ndotl_raw * vis + uv2_bias;
     let ndoth = max(dot(n, h), 0.0);
-    let cel_cloth = smoothstep(-0.02, 0.06, ndotl);
-    let cel_skin = smoothstep(-0.28, 0.42, ndotl);
+    let cel_cloth = smoothstep(-0.04, 0.08, ndotl);
+    let cel_skin = smoothstep(-0.22, 0.34, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
-    let shadow_col = select(vec3<f32>(0.62, 0.50, 0.96), vec3<f32>(0.88, 0.68, 0.76), cls == 1);
-    let lit_col = select(vec3<f32>(0.94, 0.95, 0.97), vec3<f32>(0.93, 0.90, 0.89), cls == 1);
+    let cloth_shadow = select(vec3<f32>(0.58, 0.56, 0.78), vec3<f32>(0.52, 0.58, 0.80), cls == 2);
+    let shadow_col = select(cloth_shadow, vec3<f32>(0.86, 0.69, 0.72), cls == 1);
+    let lit_col = select(vec3<f32>(0.92, 0.94, 0.97), vec3<f32>(0.94, 0.90, 0.89), cls == 1);
     let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
 
     // Kajiya-Kay hair ring, soft satin tights sheen, sharper metal glint, corneal pinpoint on eyes.

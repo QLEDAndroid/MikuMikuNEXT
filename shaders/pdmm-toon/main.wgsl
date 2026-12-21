@@ -79,7 +79,12 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
 
 fn soft_rolloff(x: vec3<f32>) -> vec3<f32> {
     let p = max(x, vec3<f32>(0.0));
-    return clamp(p / (vec3<f32>(1.0) + max(p - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65), vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(p / (vec3<f32>(1.0) + max(p - vec3<f32>(0.72), vec3<f32>(0.0)) * 1.15), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn boost_saturation(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3<f32>(luma), rgb, amount), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @vertex
@@ -114,7 +119,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let h = safe_norm(l + v);
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
-    var albedo = clamp(tex.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let sat_amount = select(select(1.04, 1.22, cls == 2), 1.03, cls == 1);
+    var albedo = boost_saturation(clamp(tex.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), sat_amount);
     let env_mode = i32(material.ambient_env.w + 0.5);
     var sphere_add = vec3<f32>(0.0);
     if env_mode == 1 || env_mode == 2 {
@@ -124,29 +130,30 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         if env_mode == 1 {
             albedo = albedo * srgb;
         } else {
-            sphere_add = srgb * 0.65;
+            sphere_add = srgb * 0.28;
         }
     }
 
-    // Softened cloth cel transition & warm peach-rose skin wrap (eliminates patchy jaw/shirt shadows).
+    // Distinct cool cloth cel shadow (~0.62 luma so white blouse folds read clearly) & warm-peach skin shadow (~0.74).
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl_raw = dot(n, l);
     let ndotl = ndotl_raw * vis;
     let ndoth = max(dot(n, h), 0.0);
-    let cel_cloth = smoothstep(-0.08, 0.14, ndotl);
-    let cel_skin = smoothstep(-0.28, 0.42, ndotl);
+    let cel_cloth = smoothstep(-0.04, 0.10, ndotl);
+    let cel_skin = smoothstep(-0.22, 0.34, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
-    let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.90, 0.72, 0.72), cls == 1);
-    let lit_tint = select(vec3<f32>(0.98, 0.99, 1.00), vec3<f32>(1.00, 0.97, 0.96), cls == 1);
+    let cloth_shadow = select(vec3<f32>(0.54, 0.59, 0.78), vec3<f32>(0.50, 0.60, 0.78), cls == 2);
+    let shadow_tint = select(cloth_shadow, vec3<f32>(0.84, 0.67, 0.66), cls == 1);
+    let lit_tint = select(vec3<f32>(0.92, 0.93, 0.95), vec3<f32>(0.95, 0.91, 0.89), cls == 1);
     let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
     // Specular: satin sheen on tights/stockings, crisp glint on metal, Kajiya-Kay ring on hair, pinpoint on eyes.
     let spec_cut = smoothstep(0.86, 0.875, ndoth) * cel;
-    let spec_strength = select(0.55, 0.95, cls == 6);
+    let spec_strength = select(0.50, 0.90, cls == 6);
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
-    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.65;
+    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.55;
     let spec_cloth = vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength;
     let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.35) * pow(ndoth, 18.0) * 0.22 * vis;
     let spec_hair = mix(albedo, vec3<f32>(0.88, 0.98, 1.0), 0.65) * angel_ring;

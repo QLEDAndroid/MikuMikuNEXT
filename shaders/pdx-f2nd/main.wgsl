@@ -130,8 +130,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // Half-Lambert wrap with warm-mauve shadow floor and PCF shadow map.
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl = dot(n, l);
-    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.35 + 0.65 * vis), 0.0, 1.0), 0.85);
-    let warm_fill = select(vec3<f32>(0.36, 0.30, 0.38), vec3<f32>(0.62, 0.44, 0.44), cls == 1);
+    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.48 + 0.52 * vis), 0.0, 1.0), 0.80);
+    let warm_fill = select(vec3<f32>(0.46, 0.41, 0.49), vec3<f32>(0.62, 0.46, 0.46), cls == 1);
     let key_tint = vec3<f32>(1.12, 1.06, 1.00);
     var lit = albedo * mix(warm_fill, key_tint, hl);
 

@@ -130,12 +130,12 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         if env_mode == 1 {
             albedo = albedo * srgb;
         } else {
-            sphere_add = srgb * 0.65;
+            sphere_add = srgb * 0.40;
         }
     }
 
     let vis = sample_shadow(in.world_pos, n, l);
-    let cool_shadow = vec3<f32>(0.16, 0.20, 0.34);
+    let cool_shadow = vec3<f32>(0.24, 0.27, 0.36);
     let key_col = vec3<f32>(1.18, 1.14, 1.08) * max(raycast.params.x * 0.85, 0.9);
     let lit_term = clamp(ndotl * vis, 0.0, 1.0);
 
@@ -158,7 +158,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let th = dot(tangent, h);
         let sin_th = sqrt(max(1.0 - th * th, 0.0));
         let angel_ring = pow(sin_th, 18.0) * smoothstep(-0.1, 0.3, ndotl_raw);
-        spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 0.65 + pow(ndoth, 48.0) * 0.5) * vis;
+        spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 0.45 + pow(ndoth, 56.0) * 0.35) * vis;
         rim = vec3<f32>(0.50, 0.95, 1.0) * fres * rim_gate * 1.35;
     } else if cls == 4 || cls == 6 {
         // Tights / Metal: glossy arcade Fresnel vinyl/metallic sheen.

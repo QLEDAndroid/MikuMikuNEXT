@@ -326,12 +326,13 @@ bool mmn_jolt_world_add_body(
     settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 8.0f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
-    settings.mMaxLinearVelocity = 6.0f;
-    settings.mMaxAngularVelocity = 8.0f;
+    settings.mMaxLinearVelocity = 4.0f;
+    settings.mMaxAngularVelocity = 5.0f;
     settings.mAllowSleeping = false;
 
     if (is_dynamic) {
-        const float mass = std::max(desc->mass, 1e-4f);
+        // Clamp extreme PMX masses (e.g., 0.01g bangs or 200kg skirt hems) so joints stay stable.
+        const float mass = std::clamp(desc->mass, 0.25f, 10.0f);
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         settings.mMassPropertiesOverride.mMass = mass;
     }
@@ -443,13 +444,13 @@ bool mmn_jolt_world_add_joint_6dof(
             settings.SetLimitedAxis(axis, lo, hi);
         }
         if (desc->rotation_spring[i] > 0.0f) {
-            // Keep PMX angular restoring springs soft relative to gravity (~1.57 Hz pendulum)
-            // so scarves, hair, and coats drape naturally instead of floating horizontally.
-            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.08f, 0.05f, 0.9f);
+            // Keep PMX angular restoring springs soft and well-damped relative to gravity
+            // so hair/skirts drape calmly without whipping outward or curling upward on floors.
+            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.05f, 0.04f, 0.65f);
             settings.mMotorSettings[axis] = JPH::MotorSettings(
                 JPH::ESpringMode::FrequencyAndDamping,
                 freq,
-                0.50f
+                0.85f
             );
         }
     }
