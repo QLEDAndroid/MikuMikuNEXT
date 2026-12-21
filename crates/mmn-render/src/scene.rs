@@ -163,7 +163,7 @@ impl RenderScene {
             let mat_name = if !mat.name_local.is_empty() {
                 mat.name_local.clone()
             } else {
-                mat.name_english.clone()
+                mat.name_universal.clone()
             };
             let tex_hint = resolve_tex(mat.texture)
                 .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
