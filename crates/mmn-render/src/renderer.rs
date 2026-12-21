@@ -1243,9 +1243,9 @@ fn load_texture_cached(
         return Some(entry.clone());
     }
     let resolved = resolve_path_case_insensitive(path)?;
-    if let Some(entry) = cache.get(&resolved) {
+    if let Some(entry) = cache.get(&resolved).cloned() {
         cache.insert(path.to_path_buf(), entry.clone());
-        return Some(entry.clone());
+        return Some(entry);
     }
     let anim = crate::texture::load_texture_file(&resolved).ok()?;
     let frame = anim.frame_at(0);
