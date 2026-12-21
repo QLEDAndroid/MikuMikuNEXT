@@ -187,17 +187,17 @@ struct MmnJoltWorld {
     uint32_t next_group_id = 1;
 
     explicit MmnJoltWorld(float gravity_y)
-        : temp_allocator(8 * 1024 * 1024)
+        : temp_allocator(2 * 1024 * 1024)
         , job_system(
               JPH::cMaxPhysicsJobs,
               JPH::cMaxPhysicsBarriers,
               std::clamp<int>(static_cast<int>(std::thread::hardware_concurrency()) - 1, 2, 4)
           )
         , group_filter(new MmdGroupFilter()) {
-        constexpr JPH::uint cMaxBodies = 8192;
+        constexpr JPH::uint cMaxBodies = 1024;
         constexpr JPH::uint cNumBodyMutexes = 0;
-        constexpr JPH::uint cMaxBodyPairs = 16384;
-        constexpr JPH::uint cMaxContactConstraints = 8192;
+        constexpr JPH::uint cMaxBodyPairs = 2048;
+        constexpr JPH::uint cMaxContactConstraints = 2048;
 
         physics_system.Init(
             cMaxBodies,
@@ -306,7 +306,7 @@ bool mmn_jolt_world_add_body(
     settings.mFriction = std::max(0.0f, desc->friction);
     settings.mMaxLinearVelocity = 6.0f;
     settings.mMaxAngularVelocity = 8.0f;
-    settings.mAllowSleeping = true;
+    settings.mAllowSleeping = false;
 
     if (is_dynamic) {
         const float mass = std::max(desc->mass, 1e-4f);
@@ -476,7 +476,7 @@ void mmn_jolt_world_set_body_transform(
         id,
         JPH::RVec3(position[0], position[1], position[2]),
         to_jolt_quat(rotation_xyzw),
-        JPH::EActivation::DontActivate
+        JPH::EActivation::Activate
     );
 }
 
