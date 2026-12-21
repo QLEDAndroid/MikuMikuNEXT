@@ -359,7 +359,8 @@ impl PmxPhysicsRig {
             let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
             let target_pos = mmd_to_jolt_position(pos_mmd);
             let target_rot = mmd_quat_to_jolt(rot_mmd);
-            let is_jump_cut = if let Ok((cur_pos, cur_rot)) = world.get_body_transform(body.handle) {
+            let is_jump_cut = if let Ok((cur_pos, cur_rot)) = world.get_body_transform(body.handle)
+            {
                 let delta_pos = (target_pos - cur_pos).length();
                 if delta_pos <= 1e-5 && (1.0 - target_rot.dot(cur_rot).abs()) <= 1e-5 {
                     continue;
