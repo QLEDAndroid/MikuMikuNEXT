@@ -372,7 +372,7 @@ impl MmdRenderer {
                 vertex: wgpu::VertexState {
                     module: &raycast_shader,
                     entry_point: Some("vs_shadow"),
-                    buffers: &[vertex_layout.clone()],
+                    buffers: std::slice::from_ref(&vertex_layout),
                     compilation_options: Default::default(),
                 },
                 fragment: None,
