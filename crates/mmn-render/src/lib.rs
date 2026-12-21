@@ -145,8 +145,8 @@ pub fn render_scene_snapshot_with_mode(
     shader_mode: ShaderMode,
 ) -> Result<RgbaImage, RenderError> {
     let ctx = RenderContext::new_headless()?;
-    let renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb)
-        .with_shader_mode(shader_mode);
+    let renderer =
+        MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb).with_shader_mode(shader_mode);
     let gpu_scene = renderer.upload_scene(&ctx, scene);
     let camera = OrbitCamera::frame_bounds(
         scene.bounds_min,

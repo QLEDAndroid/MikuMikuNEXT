@@ -11,7 +11,9 @@ use mmn_core::{
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
-use mmn_render::{wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene, ShaderMode};
+use mmn_render::{
+    wgpu, GpuScene, MmdRenderer, OrbitCamera, RenderContext, RenderScene, ShaderMode,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};

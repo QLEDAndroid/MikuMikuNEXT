@@ -54,9 +54,7 @@ impl EmmDocument {
             }
             if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
                 current_section = sec.trim().to_string();
-                doc.raw_sections
-                    .entry(current_section.clone())
-                    .or_default();
+                doc.raw_sections.entry(current_section.clone()).or_default();
                 continue;
             }
             let Some((k, v)) = line.split_once('=') else {
@@ -355,9 +353,13 @@ pub fn classify_material_name(name: &str) -> MaterialClass {
     {
         return MaterialClass::Tights;
     }
-    if contains_any(name, &["肌", "顔", "体", "腕", "脚", "手", "首", "耳", "唇"])
-        || contains_any(&lower, &["skin", "face", "body", "hand", "arm", "leg", "lip"])
-    {
+    if contains_any(
+        name,
+        &["肌", "顔", "体", "腕", "脚", "手", "首", "耳", "唇"],
+    ) || contains_any(
+        &lower,
+        &["skin", "face", "body", "hand", "arm", "leg", "lip"],
+    ) {
         return MaterialClass::Skin;
     }
     if contains_any(name, &["髪", "前髪", "後髪", "横髪", "ツインテ", "ヘア"])
@@ -365,41 +367,43 @@ pub fn classify_material_name(name: &str) -> MaterialClass {
     {
         return MaterialClass::Hair;
     }
-    if contains_any(name, &["金属", "金", "銀", "鉄", "ボタン", "バックル", "ヘッドホン"])
-        || contains_any(
-            &lower,
-            &[
-                "metal",
-                "gold",
-                "silver",
-                "iron",
-                "steel",
-                "chrome",
-                "buckle",
-                "button",
-                "headphone",
-            ],
-        )
-    {
+    if contains_any(
+        name,
+        &["金属", "金", "銀", "鉄", "ボタン", "バックル", "ヘッドホン"],
+    ) || contains_any(
+        &lower,
+        &[
+            "metal",
+            "gold",
+            "silver",
+            "iron",
+            "steel",
+            "chrome",
+            "buckle",
+            "button",
+            "headphone",
+        ],
+    ) {
         return MaterialClass::Metal;
     }
     if contains_any(
         name,
-        &["服", "スカート", "シャツ", "袖", "ネクタイ", "リボン", "フリル", "上着", "ブーツ"],
+        &[
+            "服",
+            "スカート",
+            "シャツ",
+            "袖",
+            "ネクタイ",
+            "リボン",
+            "フリル",
+            "上着",
+            "ブーツ",
+        ],
     ) || contains_any(
         &lower,
         &[
-            "cloth",
-            "skirt",
-            "shirt",
-            "sleeve",
-            "jacket",
-            "vest",
-            "tie",
-            "ribbon",
-            "frill",
-            "dress",
-            "boot",
+            "cloth", "skirt", "shirt", "sleeve", "jacket", "vest", "tie", "ribbon", "frill",
+            "dress", "boot",
         ],
     ) {
         return MaterialClass::Cloth;
@@ -608,7 +612,9 @@ fn detect_fx_format(
     }
     if defines.contains_key("SHADOW_MASK_FILE")
         || defines.contains_key("USE_SHADOW_MASK")
-        || defines.keys().any(|k| k.to_ascii_uppercase().contains("UV2"))
+        || defines
+            .keys()
+            .any(|k| k.to_ascii_uppercase().contains("UV2"))
     {
         return FxFormat::Shadekai;
     }
@@ -692,11 +698,7 @@ fn parse_float_decl(rest: &str) -> Option<(String, f32)> {
     if name.is_empty() || name.contains(char::is_whitespace) {
         return None;
     }
-    let val_str = rhs
-        .split(';')
-        .next()?
-        .trim()
-        .trim_end_matches('f');
+    let val_str = rhs.split(';').next()?.trim().trim_end_matches('f');
     let val = val_str.parse::<f32>().ok()?;
     Some((name.to_string(), val))
 }
@@ -739,7 +741,10 @@ Miku = effects/miku.fx
 "#;
         let emm_doc = EmmDocument::parse(emm);
         assert_eq!(emm_doc.version.as_deref(), Some("3"));
-        assert_eq!(emm_doc.default_effect.as_deref(), Some("effects/default.fx"));
+        assert_eq!(
+            emm_doc.default_effect.as_deref(),
+            Some("effects/default.fx")
+        );
         assert_eq!(
             emm_doc.effects.get("Miku").map(String::as_str),
             Some("effects/miku.fx")

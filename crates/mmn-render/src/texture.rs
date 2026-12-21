@@ -577,7 +577,7 @@ mod tests {
         tga[14..16].copy_from_slice(&2u16.to_le_bytes());
         tga[16] = 32; // 32 bpp
         tga[17] = 0x00; // alpha_bits = 0 (legacy quirk)
-        // Bottom-to-top BGRA pixels:
+                        // Bottom-to-top BGRA pixels:
         let pixels: [u8; 16] = [
             254, 254, 254, 0, // transparent white
             254, 254, 254, 242, // semi-opaque highlight
