@@ -304,7 +304,7 @@ impl PmxPhysicsRig {
         }
     }
 
-        /// Pushes kinematic body targets via `MoveKinematic` over `world.config().fixed_dt()`.
+    /// Pushes kinematic body targets via `MoveKinematic` over `world.config().fixed_dt()`.
     pub fn sync_before_physics(&self, world: &mut JoltPhysicsWorld, state: &SkeletonState) {
         let dt = world.config().fixed_dt();
         self.sync_before_physics_with_dt(world, state, dt);
