@@ -6,9 +6,7 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use glam::{Quat, Vec3};
-use mmn_core::{
-    BoneDef, BoneInherit, BonePose, IkChain, IkLink, Skeleton, SkeletonState,
-};
+use mmn_core::{BoneDef, BoneInherit, BonePose, IkChain, IkLink, Skeleton, SkeletonState};
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
 use mmn_render::{
