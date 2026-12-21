@@ -1,5 +1,5 @@
 // MikuMikuNEXT Standalone Shader Pack: pdaft-ft (MIT License)
-// Arcade-stage PBR/NPR hybrid shader with split MaterialClass shading.
+// High-contrast arcade PBR/NPR hybrid with Kajiya-Kay hair ring, glossy Fresnel, & warm SSS.
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -74,12 +74,14 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, -t), dref);
     vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, t), dref);
     vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, t), dref);
-    return mix(1.0, vis * 0.25, clamp(raycast.params.y, 0.0, 1.0));
+    return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
 }
 
 fn arcade_tonemap(x: vec3<f32>) -> vec3<f32> {
-    let y = max(x, vec3<f32>(0.0));
-    return clamp((y * (2.51 * y + 0.03)) / (y * (2.43 * y + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    let y = max(x * 1.15, vec3<f32>(0.0));
+    let ac = clamp((y * (2.51 * y + 0.03)) / (y * (2.43 * y + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Punchy arcade stage S-curve contrast.
+    return pow(ac, vec3<f32>(1.18));
 }
 
 @vertex
@@ -108,10 +110,12 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let n = safe_norm(in.world_normal);
-    let l = safe_norm(-camera.light_dir_pad.xyz);
+    // Dramatic 3/4 arcade stage key light from upper-right-front.
+    let l = safe_norm(vec3<f32>(0.62, 0.58, -0.52));
     let v = safe_norm(camera.eye_edge.xyz - in.world_pos);
     let h = safe_norm(l + v);
-    let ndotl = max(dot(n, l), 0.0);
+    let ndotl_raw = dot(n, l);
+    let ndotl = max(ndotl_raw, 0.0);
     let ndotv = max(dot(n, v), 0.001);
     let ndoth = max(dot(n, h), 0.0);
     let cls = i32(material.flags_edge_scale.w + 0.5);
@@ -126,55 +130,51 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         if env_mode == 1 {
             albedo = albedo * srgb;
         } else {
-            sphere_add = srgb * 0.5;
+            sphere_add = srgb * 0.65;
         }
     }
 
-    let toon_v = clamp(0.5 - 0.5 * dot(n, l), 0.01, 0.99);
-    let toon = textureSample(toon_tex, tex_sampler, vec2<f32>(0.5, toon_v)).rgb;
     let vis = sample_shadow(in.world_pos, n, l);
-    let hemi = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let light_col = vec3<f32>(1.0, 0.97, 0.93) * raycast.params.x;
+    let cool_shadow = vec3<f32>(0.16, 0.20, 0.34);
+    let key_col = vec3<f32>(1.55, 1.46, 1.36) * max(raycast.params.x * 0.85, 0.9);
+    let lit_term = clamp(ndotl * vis, 0.0, 1.0);
 
-    var diffuse = albedo * mix(vec3<f32>(ndotl), toon, 0.35) * light_col * vis;
+    var diffuse = albedo * mix(cool_shadow, key_col, smoothstep(0.05, 0.65, lit_term));
     var spec = vec3<f32>(0.0);
-    var rim = vec3<f32>(0.0);
-    let fres = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0);
+    let fres = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.4);
+    var rim = vec3<f32>(0.55, 0.86, 1.0) * fres * max(raycast.params.z, 0.25) * 2.2;
 
     if cls == 1 {
-        // Skin: soft wrap lighting + warm terminator SSS.
-        let wrap = clamp((dot(n, l) + 0.45) / 1.45, 0.0, 1.0);
-        diffuse = albedo * mix(vec3<f32>(0.96, 0.62, 0.52), light_col, wrap) * (0.5 + 0.5 * vis);
-        spec = vec3<f32>(0.10) * pow(ndoth, 18.0) * vis;
-        rim = vec3<f32>(1.0, 0.85, 0.78) * fres * raycast.params.z * 0.45;
+        // Skin: warm peach SSS terminator + crisp key highlight.
+        let wrap = clamp((ndotl_raw + 0.35) / 1.35, 0.0, 1.0) * (0.45 + 0.55 * vis);
+        let sss = vec3<f32>(1.0, 0.42, 0.30) * exp(-pow((ndotl_raw + 0.05) * 3.5, 2.0)) * 0.45;
+        diffuse = albedo * mix(vec3<f32>(0.52, 0.28, 0.28), key_col * 0.95, wrap) + albedo * sss;
+        spec = vec3<f32>(0.18) * pow(ndoth, 22.0) * vis;
+        rim = vec3<f32>(1.0, 0.78, 0.68) * fres * 0.55;
     } else if cls == 2 {
-        // Hair: anisotropic-style specular ribbon along view/tangent direction.
-        let aniso_band = pow(clamp(1.0 - abs(dot(n, h) - 0.88) * 3.5, 0.0, 1.0), 4.0);
-        spec = mix(albedo, vec3<f32>(1.0), 0.6) * (aniso_band * 0.55 + pow(ndoth, 40.0) * 0.25) * vis;
-        rim = mix(albedo, vec3<f32>(0.85, 0.95, 1.0), 0.5) * fres * raycast.params.z * 0.95;
-    } else if cls == 4 {
-        // Tights: subtle grazing-angle sheen over dark nylon base.
-        spec = vec3<f32>(0.42) * pow(ndoth, 28.0) * vis + albedo * fres * 0.32;
-        rim = vec3<f32>(0.75, 0.80, 0.92) * fres * raycast.params.z * 0.75;
+        // Hair: bright Kajiya-Kay / angel-ring specular halo.
+        let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
+        let th = dot(tangent, h);
+        let sin_th = sqrt(max(1.0 - th * th, 0.0));
+        let angel_ring = pow(sin_th, 18.0) * smoothstep(-0.1, 0.3, ndotl_raw);
+        spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 1.35 + pow(ndoth, 48.0) * 0.5) * vis;
+        rim = vec3<f32>(0.50, 0.95, 1.0) * fres * 1.35;
+    } else if cls == 4 || cls == 6 {
+        // Tights / Metal: glossy arcade Fresnel vinyl/metallic sheen.
+        spec = mix(albedo, vec3<f32>(1.0), 0.65) * (pow(ndoth, 52.0) * 1.45 + fres * 0.55);
+        rim = vec3<f32>(0.75, 0.90, 1.0) * fres * 1.25;
     } else if cls == 5 {
-        // Eye: preserve crisp iris clarity + bright glossy corneal highlight.
-        diffuse = albedo * (0.95 + 0.25 * light_col);
-        spec = vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.7;
-    } else if cls == 6 {
-        // Metal: crisp high-intensity specular + strong Fresnel edge.
-        let f_metal = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.2);
-        diffuse = albedo * ndotl * light_col * vis * 0.65;
-        spec = mix(albedo, vec3<f32>(1.0), 0.55) * (pow(ndoth, 64.0) * 1.1 + f_metal * 0.35) * vis;
-        rim = vec3<f32>(0.88, 0.94, 1.0) * f_metal * raycast.params.z * 0.85;
+        // Eye: preserve vivid iris clarity + sparkling corneal glint.
+        diffuse = albedo * 1.25;
+        spec = vec3<f32>(1.3) * pow(ndoth, 88.0);
+        rim = vec3<f32>(0.0);
     } else {
-        // Cloth / Default: crisp arcade satin shading.
-        let sp = max(material.specular_power.w, 8.0);
-        spec = material.specular_power.xyz * pow(ndoth, sp) * 0.45 * vis;
-        rim = vec3<f32>(0.80, 0.88, 1.0) * fres * raycast.params.z * 0.65;
+        // Cloth: crisp specular sheen on sleeves/boots/skirt.
+        let sp = max(material.specular_power.w, 12.0);
+        spec = max(material.specular_power.xyz, vec3<f32>(0.22)) * (pow(ndoth, sp) * 0.95 + fres * 0.25) * vis;
     }
 
-    let ambient = albedo * (hemi * 0.55 + material.ambient_env.rgb * 0.45);
-    let color = arcade_tonemap((diffuse + ambient + spec + rim + sphere_add) * raycast.params.w);
+    let color = arcade_tonemap((diffuse + spec + rim + sphere_add) * raycast.params.w);
     return vec4<f32>(color, alpha);
 }
 
@@ -184,7 +184,7 @@ fn vs_edge(v: VertexIn) -> @builtin(position) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 2.0, 1.0);
     }
     let clip_base = camera.view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
-    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * max(clip_base.w, 0.01);
+    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * 0.85 * max(clip_base.w, 0.01);
     let extruded = v.pos_edge.xyz + safe_norm(v.normal_pad.xyz) * scale;
     return camera.view_proj * vec4<f32>(extruded, 1.0);
 }
@@ -194,5 +194,5 @@ fn fs_edge() -> @location(0) vec4<f32> {
     if material.edge_color.a < 0.01 {
         discard;
     }
-    return material.edge_color;
+    return vec4<f32>(material.edge_color.rgb * 0.35, material.edge_color.a);
 }

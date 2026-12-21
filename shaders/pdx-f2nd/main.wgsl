@@ -1,5 +1,5 @@
 // MikuMikuNEXT Standalone Shader Pack: pdx-f2nd (MIT License)
-// Half-Lambert diffuse, fake SSS skin/hair tint, soft rim light, and gentle emissive glow.
+// Bright lifted studio fill, warm peach skin glow, luminous pastel shading, golden-white rim.
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -56,20 +56,6 @@ fn safe_norm(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
-fn sample_shadow(world_pos: vec3<f32>) -> f32 {
-    let lc = raycast.light_view_proj * vec4<f32>(world_pos, 1.0);
-    if lc.w <= 1e-5 {
-        return 1.0;
-    }
-    let ndc = lc.xyz / lc.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
-        return 1.0;
-    }
-    let vis = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, ndc.z - raycast.sky_color.w);
-    return mix(1.0, vis, clamp(raycast.params.y * 0.65, 0.0, 1.0));
-}
-
 @vertex
 fn vs_shadow(v: VertexIn) -> @builtin(position) vec4<f32> {
     return raycast.light_view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
@@ -96,48 +82,35 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let n = safe_norm(in.world_normal);
-    let l = safe_norm(-camera.light_dir_pad.xyz);
+    let l = safe_norm(vec3<f32>(0.35, 0.72, -0.60));
     let v = safe_norm(camera.eye_edge.xyz - in.world_pos);
     let h = safe_norm(l + v);
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
     var albedo = clamp(tex.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    let env_mode = i32(material.ambient_env.w + 0.5);
-    var lightmap_add = vec3<f32>(0.0);
-    if env_mode == 1 || env_mode == 2 {
-        let vn = safe_norm((camera.view * vec4<f32>(n, 0.0)).xyz);
-        let suv = clamp(vec2<f32>(vn.x * 0.5 + 0.5, -vn.y * 0.5 + 0.5), vec2<f32>(0.01), vec2<f32>(0.99));
-        let srgb = textureSample(sphere_tex, tex_sampler, suv).rgb;
-        if env_mode == 1 {
-            albedo = albedo * srgb;
-        } else {
-            lightmap_add = srgb * 0.35;
-        }
+    // Soft pastel lift blending slightly toward warm ivory.
+    albedo = mix(albedo, vec3<f32>(1.0, 0.96, 0.90), 0.14);
+
+    // Very soft Half-Lambert wrap with lifted warm studio fill.
+    let ndotl = dot(n, l);
+    let hl = pow(clamp(ndotl * 0.5 + 0.5, 0.0, 1.0), 0.75);
+    let warm_fill = vec3<f32>(0.92, 0.78, 0.72);
+    let key_tint = vec3<f32>(1.28, 1.18, 1.06);
+    var lit = albedo * mix(warm_fill, key_tint, hl);
+
+    // Warm peach skin glow.
+    if cls == 1 {
+        let sss = vec3<f32>(1.0, 0.62, 0.48) * pow(clamp(1.0 - max(ndotl, 0.0), 0.0, 1.0), 1.6) * 0.32;
+        lit = lit + albedo * sss;
     }
 
-    // Half-Lambert wrap diffuse.
-    let ndotl = dot(n, l);
-    let hl = pow(clamp(ndotl * 0.5 + 0.5, 0.0, 1.0), 1.15);
-    let vis = sample_shadow(in.world_pos);
+    // Soft glowing golden-white rim & gentle specular bloom.
+    let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 1.9);
+    let rim = vec3<f32>(1.0, 0.94, 0.80) * fres * 0.75;
+    let spec = vec3<f32>(1.0, 0.96, 0.88) * pow(max(dot(n, h), 0.0), 16.0) * 0.35;
+    let emissive = albedo * 0.16;
 
-    // Warm fake SSS near terminator (stronger on Skin & Hair).
-    let sss_band = exp(-pow((ndotl + 0.12) * 3.2, 2.0));
-    let sss_weight = select(0.18, 0.36, cls == 1 || cls == 2);
-    let sss = vec3<f32>(1.0, 0.58, 0.44) * sss_band * sss_weight;
-
-    // Soft pastel rim light.
-    let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 2.6);
-    let rim = vec3<f32>(0.92, 0.88, 1.0) * fres * raycast.params.z * 0.85;
-
-    // Specular sheen.
-    let spec_pow = max(material.specular_power.w, 12.0);
-    let spec = max(material.specular_power.xyz, vec3<f32>(0.08)) * pow(max(dot(n, h), 0.0), spec_pow) * 0.42 * vis;
-
-    // Subtle emissive lift for luminous console aesthetic.
-    let emissive = albedo * 0.08;
-    let ambient = albedo * material.ambient_env.rgb * 0.55;
-    let lit = albedo * (vec3<f32>(hl) * raycast.params.x * 0.72 * vis + sss) + ambient + spec + rim + lightmap_add + emissive;
-    let out_rgb = clamp(lit * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_rgb = clamp((lit + rim + spec + emissive) * max(raycast.params.w, 1.0), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(out_rgb, alpha);
 }
 
@@ -147,7 +120,7 @@ fn vs_edge(v: VertexIn) -> @builtin(position) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 2.0, 1.0);
     }
     let clip_base = camera.view_proj * vec4<f32>(v.pos_edge.xyz, 1.0);
-    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * max(clip_base.w, 0.01);
+    let scale = v.pos_edge.w * material.flags_edge_scale.x * camera.eye_edge.w * 0.6 * max(clip_base.w, 0.01);
     let extruded = v.pos_edge.xyz + safe_norm(v.normal_pad.xyz) * scale;
     return camera.view_proj * vec4<f32>(extruded, 1.0);
 }
@@ -157,5 +130,5 @@ fn fs_edge() -> @location(0) vec4<f32> {
     if material.edge_color.a < 0.01 {
         discard;
     }
-    return material.edge_color;
+    return vec4<f32>(0.34, 0.24, 0.22, material.edge_color.a);
 }

@@ -386,11 +386,11 @@ bool mmn_jolt_world_add_joint_6dof(
         } else {
             settings.SetLimitedAxis(axis, lo, hi);
             if (desc->position_spring[i] > 0.0f) {
-                const float freq = std::clamp(desc->position_spring[i], 0.5f, 15.0f);
+                const float freq = std::clamp(desc->position_spring[i] * 0.25f, 0.2f, 6.0f);
                 settings.mLimitsSpringSettings[i] = JPH::SpringSettings(
                     JPH::ESpringMode::FrequencyAndDamping,
                     freq,
-                    0.65f
+                    0.70f
                 );
             }
         }
@@ -409,13 +409,13 @@ bool mmn_jolt_world_add_joint_6dof(
             settings.SetLimitedAxis(axis, lo, hi);
         }
         if (desc->rotation_spring[i] > 0.0f) {
-            // Map PMX angular spring stiffness gently so gravity drapes hair/skirts naturally
-            // instead of locking them horizontally at the bind pose.
-            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.25f, 0.2f, 3.0f);
+            // Keep PMX angular restoring springs soft relative to gravity (~1.57 Hz pendulum)
+            // so scarves, hair, and coats drape naturally instead of floating horizontally.
+            const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.08f, 0.05f, 0.9f);
             settings.mMotorSettings[axis] = JPH::MotorSettings(
                 JPH::ESpringMode::FrequencyAndDamping,
                 freq,
-                0.35f
+                0.50f
             );
         }
     }

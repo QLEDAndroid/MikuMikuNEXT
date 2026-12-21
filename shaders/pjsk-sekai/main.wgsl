@@ -1,5 +1,5 @@
 // MikuMikuNEXT Standalone Shader Pack: pjsk-sekai (MIT License)
-// Clean bright anime look with UV2 shadow-hint modulation, _H-style shadow tint, and crisp rim.
+// Vivid bright anime saturation, clean lavender shadow band, crisp hair halo, cyan-white rim.
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -56,18 +56,9 @@ fn safe_norm(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
-fn sample_shadow(world_pos: vec3<f32>) -> f32 {
-    let lc = raycast.light_view_proj * vec4<f32>(world_pos, 1.0);
-    if lc.w <= 1e-5 {
-        return 1.0;
-    }
-    let ndc = lc.xyz / lc.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
-        return 1.0;
-    }
-    let vis = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, ndc.z - raycast.sky_color.w);
-    return mix(1.0, vis, clamp(raycast.params.y * 0.5, 0.0, 1.0));
+fn boost_saturation(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3<f32>(luma), rgb, amount), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @vertex
@@ -96,38 +87,38 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let n = safe_norm(in.world_normal);
-    let l = safe_norm(-camera.light_dir_pad.xyz);
+    let l = safe_norm(vec3<f32>(0.45, 0.65, -0.60));
     let v = safe_norm(camera.eye_edge.xyz - in.world_pos);
     let h = safe_norm(l + v);
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
-    var albedo = clamp(tex.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Vivid anime saturation boost.
+    let albedo = boost_saturation(tex.rgb * material.diffuse.rgb, 1.38);
 
-    // UV2 shadow-hint modulation (gracefully defaults to 1.0 when UV2 is unused/zero).
+    // UV2 shadow-hint modulation (defaults to 0 when UV2 is absent).
     let has_uv2 = abs(in.uv2.x) + abs(in.uv2.y) > 1e-4;
-    let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.35, 0.35), has_uv2);
+    let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.3, 0.3), has_uv2);
 
-    // _H-style shadow/skin mask modulation driven by toon ramp lookup.
-    let toon_v = clamp(0.5 - 0.5 * dot(n, l) - uv2_bias, 0.01, 0.99);
-    let h_mask = textureSample(toon_tex, tex_sampler, vec2<f32>(0.5, toon_v)).r;
+    // Clean vibrant lavender / cool-rose cel shadow band (never muddy grey).
+    let ndotl = dot(n, l) + uv2_bias;
+    let cel = smoothstep(-0.02, 0.06, ndotl);
+    let shadow_col = select(vec3<f32>(0.62, 0.50, 0.96), vec3<f32>(0.98, 0.64, 0.78), cls == 1);
+    let lit_col = vec3<f32>(1.18, 1.22, 1.28);
+    let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.20), cls == 5);
 
-    let ndotl = dot(n, l) * sample_shadow(in.world_pos) + uv2_bias;
-    let cel = smoothstep(-0.08, 0.08, ndotl) * mix(0.78, 1.0, h_mask);
+    // Crisp bright hair highlight band.
+    let spec_cut = smoothstep(0.82, 0.85, max(dot(n, h), 0.0));
+    let spec = select(
+        vec3<f32>(0.92, 0.98, 1.0) * spec_cut * 0.35,
+        vec3<f32>(0.78, 1.0, 1.0) * spec_cut * 1.15,
+        cls == 2 || cls == 5,
+    );
 
-    // Bright pastel shadow hues matching mobile-anime presentation.
-    let shadow_col = select(vec3<f32>(0.76, 0.78, 0.94), vec3<f32>(0.97, 0.76, 0.78), cls == 1);
-    let shade = mix(shadow_col, vec3<f32>(1.08, 1.07, 1.05), cel);
+    // Clear glowing cyan-white rim light around silhouette.
+    let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0));
+    let rim = vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.95;
 
-    // Crisp wide rim light.
-    let rim_term = smoothstep(0.52, 0.66, 1.0 - max(dot(n, v), 0.0));
-    let rim_col = mix(vec3<f32>(0.72, 0.96, 1.0), albedo, 0.35);
-    let rim = rim_col * rim_term * raycast.params.z * 1.15;
-
-    // Soft highlight for hair/eyes.
-    let spec_mask = select(0.14, 0.48, cls == 2 || cls == 5);
-    let spec = vec3<f32>(1.0) * smoothstep(0.88, 0.94, max(dot(n, h), 0.0)) * spec_mask * cel;
-
-    let out_rgb = clamp((albedo * shade * (0.85 + 0.15 * raycast.params.x) + spec + rim) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_rgb = clamp((albedo * shade + spec + rim) * raycast.params.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(out_rgb, alpha);
 }
 
@@ -147,6 +138,5 @@ fn fs_edge() -> @location(0) vec4<f32> {
     if material.edge_color.a < 0.01 {
         discard;
     }
-    // Stylized tinted brown-violet outline rather than pure black.
-    return vec4<f32>(mix(material.edge_color.rgb, vec3<f32>(0.18, 0.14, 0.24), 0.65), material.edge_color.a);
+    return vec4<f32>(0.24, 0.14, 0.38, material.edge_color.a);
 }
