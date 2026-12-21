@@ -144,18 +144,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let lit_col = vec3<f32>(1.18, 1.22, 1.28);
     let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
 
-    // Kajiya-Kay hair angel-ring highlight band (tight corneal pinpoint on eyes).
+    // Kajiya-Kay hair ring, soft satin tights sheen, sharper metal glint, corneal pinpoint on eyes.
     let spec_cut = smoothstep(0.82, 0.85, ndoth);
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
     let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.65;
-    let spec_base = select(
-        vec3<f32>(0.92, 0.98, 1.0) * spec_cut * 0.35,
-        vec3<f32>(0.78, 1.0, 1.0) * angel_ring,
-        cls == 2,
-    );
-    let spec = select(spec_base, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
+    let spec_cloth = vec3<f32>(0.92, 0.98, 1.0) * spec_cut * select(0.35, 0.85, cls == 6);
+    let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.35) * pow(ndoth, 18.0) * 0.22 * vis;
+    let spec_hair = vec3<f32>(0.78, 1.0, 1.0) * angel_ring;
+    let spec_non_eye = select(select(spec_cloth, spec_tights, cls == 4), spec_hair, cls == 2);
+    let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
     // Light-gated cyan-white rim light around silhouette (disabled on eyes).
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;

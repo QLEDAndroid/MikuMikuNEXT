@@ -143,16 +143,19 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         lit = albedo;
     }
 
-    // Light-gated soft golden-white rim (disabled on eyes) & specular highlight.
+    // Light-gated soft golden-white rim (disabled on eyes) & class-aware specular.
     let ndoth = max(dot(n, h), 0.0);
     let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 1.9);
     let rim_gate = smoothstep(-0.15, 0.55, ndotl) * vis;
     let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * rim_gate * 0.25, vec3<f32>(0.0), cls == 5);
-    let spec = select(
-        vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 16.0) * 0.35 * vis,
-        vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45,
-        cls == 5,
-    );
+    let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
+    let th = dot(tangent, h);
+    let sin_th = sqrt(max(1.0 - th * th, 0.0));
+    let hair_sheen = mix(albedo, vec3<f32>(1.0, 0.96, 0.88), 0.55) * pow(sin_th, 22.0) * smoothstep(-0.05, 0.35, ndotl) * vis * 0.45;
+    let tights_sheen = mix(albedo, vec3<f32>(0.90, 0.92, 1.0), 0.35) * pow(ndoth, 20.0) * 0.28 * vis;
+    let spec_base = vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 16.0) * 0.35 * vis;
+    let spec_non_eye = select(select(spec_base, tights_sheen, cls == 4), hair_sheen, cls == 2);
+    let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
     let out_rgb = aces_tonemap((lit + rim + spec + sphere_add) * raycast.params.w);
     return vec4<f32>(out_rgb, alpha);

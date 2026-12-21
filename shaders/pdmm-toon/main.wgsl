@@ -123,31 +123,30 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Hard-edged 2-band cel terminator with soft peach-rose skin wrap.
+    // Softened cloth cel transition & warm peach-rose skin wrap (eliminates patchy jaw/shirt shadows).
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl_raw = dot(n, l);
     let ndotl = ndotl_raw * vis;
     let ndoth = max(dot(n, h), 0.0);
-    let cel_cloth = smoothstep(0.08, 0.11, ndotl);
+    let cel_cloth = smoothstep(-0.08, 0.14, ndotl);
     let cel_skin = smoothstep(-0.28, 0.42, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
-    let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.84, 0.66, 0.68), cls == 1);
+    let shadow_tint = select(vec3<f32>(0.28, 0.34, 0.68), vec3<f32>(0.90, 0.72, 0.72), cls == 1);
     let lit_tint = vec3<f32>(1.18, 1.12, 1.00);
     let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
-    // Bold flat anime specular cut, Kajiya-Kay hair angel-ring, tight corneal pinpoint on eyes.
+    // Specular: satin sheen on tights/stockings, crisp glint on metal, Kajiya-Kay ring on hair, pinpoint on eyes.
     let spec_cut = smoothstep(0.86, 0.875, ndoth) * cel;
     let spec_strength = select(0.55, 0.95, cls == 6);
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
     let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.65;
-    let spec_base = select(
-        vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength,
-        mix(albedo, vec3<f32>(0.88, 0.98, 1.0), 0.65) * angel_ring,
-        cls == 2,
-    );
-    let spec = select(spec_base, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
+    let spec_cloth = vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength;
+    let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.35) * pow(ndoth, 18.0) * 0.22 * vis;
+    let spec_hair = mix(albedo, vec3<f32>(0.88, 0.98, 1.0), 0.65) * angel_ring;
+    let spec_non_eye = select(select(spec_cloth, spec_tights, cls == 4), spec_hair, cls == 2);
+    let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
     // Light-gated cool cyan rim strip (disabled on eyes).
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;

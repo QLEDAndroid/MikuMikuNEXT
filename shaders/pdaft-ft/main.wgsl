@@ -136,7 +136,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     let vis = sample_shadow(in.world_pos, n, l);
     let cool_shadow = vec3<f32>(0.16, 0.20, 0.34);
-    let key_col = vec3<f32>(1.55, 1.46, 1.36) * max(raycast.params.x * 0.85, 0.9);
+    let key_col = vec3<f32>(1.18, 1.14, 1.08) * max(raycast.params.x * 0.85, 0.9);
     let lit_term = clamp(ndotl * vis, 0.0, 1.0);
 
     var diffuse = albedo * mix(cool_shadow, key_col, smoothstep(0.05, 0.65, lit_term));
@@ -146,19 +146,19 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var rim = vec3<f32>(0.55, 0.86, 1.0) * fres * rim_gate * max(raycast.params.z, 0.25) * 2.2;
 
     if cls == 1 {
-        // Skin: warm peach SSS terminator + crisp key highlight.
-        let wrap = clamp((ndotl_raw + 0.35) / 1.35, 0.0, 1.0) * (0.45 + 0.55 * vis);
+        // Skin: soft warm peach SSS terminator + crisp key highlight.
+        let wrap = clamp((ndotl_raw + 0.45) / 1.45, 0.0, 1.0) * (0.45 + 0.55 * vis);
         let sss = vec3<f32>(1.0, 0.42, 0.30) * exp(-pow((ndotl_raw + 0.05) * 3.5, 2.0)) * 0.45;
         diffuse = albedo * mix(vec3<f32>(0.52, 0.28, 0.28), key_col * 0.95, wrap) + albedo * sss;
         spec = vec3<f32>(0.18) * pow(ndoth, 22.0) * vis;
         rim = vec3<f32>(1.0, 0.78, 0.68) * fres * rim_gate * 0.55;
     } else if cls == 2 {
-        // Hair: bright Kajiya-Kay / angel-ring specular halo.
+        // Hair: Kajiya-Kay / angel-ring specular halo preserving turquoise saturation.
         let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
         let th = dot(tangent, h);
         let sin_th = sqrt(max(1.0 - th * th, 0.0));
         let angel_ring = pow(sin_th, 18.0) * smoothstep(-0.1, 0.3, ndotl_raw);
-        spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 1.35 + pow(ndoth, 48.0) * 0.5) * vis;
+        spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 0.65 + pow(ndoth, 48.0) * 0.5) * vis;
         rim = vec3<f32>(0.50, 0.95, 1.0) * fres * rim_gate * 1.35;
     } else if cls == 4 || cls == 6 {
         // Tights / Metal: glossy arcade Fresnel vinyl/metallic sheen.

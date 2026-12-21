@@ -1384,3 +1384,119 @@ fn fast_kinematic_spin_keeps_mixed_chain_bounded_without_stretching() {
         }
     }
 }
+
+#[test]
+fn skirt_ring_zero_locked_spring_joints_drape_downward_without_flaring() {
+    // Models YYB-style skirt panels: rmin=rmax=0 with rspr>0 around a pelvis collider.
+    // Must flex downward under gravity instead of staying welded in a flared umbrella pose.
+    let mut bones = vec![BoneDef::new("pelvis", None, Vec3::new(0.0, 12.0, 0.0))];
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "pelvis_rb".into(),
+        name_universal: "pelvis_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xF9F7,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.8, 0.0, 0.0],
+        position: [0.0, 12.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 1.0,
+        linear_damping: 0.5,
+        angular_damping: 0.5,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0, // Kinematic
+    }];
+    let mut pmx_joints = Vec::new();
+    let link_len = 1.5f32;
+
+    for panel in 0..4usize {
+        let angle = panel as f32 * std::f32::consts::FRAC_PI_2;
+        let dx = angle.cos();
+        let dz = angle.sin();
+        let root_x = dx * 1.2;
+        let root_z = dz * 1.2;
+        let mut parent_bone = 0usize;
+        let mut parent_rb = 0usize;
+
+        for row in 0..2usize {
+            let r_dist = (row as f32 + 0.5) * link_len;
+            let anchor_dist = row as f32 * link_len;
+            let bx = root_x + dx * r_dist;
+            let bz = root_z + dz * r_dist;
+            let ax = root_x + dx * anchor_dist;
+            let az = root_z + dz * anchor_dist;
+            let bone_idx = bones.len();
+            let rb_idx = pmx_bodies.len();
+            bones.push(BoneDef::new(
+                format!("skirt_{panel}_{row}"),
+                Some(parent_bone),
+                Vec3::new(ax, 12.0, az),
+            ));
+            pmx_bodies.push(PmxRigidBody {
+                name_local: format!("skirt_{panel}_{row}_rb"),
+                name_universal: format!("skirt_{panel}_{row}_rb"),
+                bone: Some(bone_idx as u32),
+                group: 9,
+                non_collision_mask: 0xFDAF,
+                shape: RIGID_BODY_SHAPE_BOX,
+                size: [0.3, 0.3, 0.3],
+                position: [bx, 12.0, bz],
+                rotation: [0.0; 3],
+                mass: 0.6,
+                linear_damping: 0.5,
+                angular_damping: 0.5,
+                restitution: 0.0,
+                friction: 0.5,
+                mode: 1, // Dynamic
+            });
+            pmx_joints.push(PmxJoint {
+                name_local: format!("skirt_{panel}_{row}_j"),
+                name_universal: format!("skirt_{panel}_{row}_j"),
+                joint_type: 0,
+                rigid_body_a: parent_rb as u32,
+                rigid_body_b: rb_idx as u32,
+                position: [ax, 12.0, az],
+                rotation: [0.0; 3],
+                position_min: [0.0; 3],
+                position_max: [0.0; 3],
+                rotation_min: [0.0; 3],
+                rotation_max: [0.0; 3],
+                position_spring: [0.0; 3],
+                rotation_spring: [1.0, 10.0, 10.0],
+            });
+            parent_bone = bone_idx;
+            parent_rb = rb_idx;
+        }
+    }
+
+    let skeleton = Skeleton::new(bones).unwrap();
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let mut rig = PmxPhysicsRig::from_pmx(&mut world, &pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let mut state = skeleton
+        .evaluate_fk(&vec![BonePose::default(); skeleton.len()], true)
+        .unwrap();
+    rig.reset_to_pose(&mut world, &state);
+
+    for _ in 0..120 {
+        rig.sync_before_physics(&mut world, &state);
+        world.step_single();
+        rig.sync_after_physics(&mut world, &skeleton, &mut state);
+    }
+
+    let stretch = rig.locked_joint_max_stretch(&world);
+    assert!(stretch <= 0.65, "skirt ring stretch too high: {stretch}");
+    for panel in 0..4usize {
+        let tip_rb = 1 + panel * 2 + 1;
+        let (tip_pos, _) = world
+            .get_body_transform(rig.body_handle(tip_rb).unwrap())
+            .unwrap();
+        let tip_mmd = mmn_core::jolt_to_mmd_position(tip_pos);
+        assert!(tip_mmd.is_finite(), "non-finite skirt panel {panel}");
+        assert!(
+            tip_mmd.y < 11.0,
+            "skirt panel {panel} stayed flared horizontally: y={}",
+            tip_mmd.y
+        );
+    }
+}

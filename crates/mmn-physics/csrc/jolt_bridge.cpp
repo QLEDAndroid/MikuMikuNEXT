@@ -404,8 +404,13 @@ bool mmn_jolt_world_add_joint_6dof(
         if (lo > hi) {
             std::swap(lo, hi);
         }
-        if (std::abs(hi - lo) < 1e-6f && std::abs(lo) < 1e-6f) {
+        const bool is_zero_locked = (std::abs(hi - lo) < 1e-6f && std::abs(lo) < 1e-6f);
+        if (is_zero_locked && desc->rotation_spring[i] <= 0.0f) {
             settings.MakeFixedAxis(axis);
+        } else if (is_zero_locked) {
+            // In PMX/Bullet, zero angular limits with nonzero spring stiffness act as a
+            // flexible spring joint rather than a rigid weld (prevents stiff/flared skirts & hair).
+            settings.SetLimitedAxis(axis, -0.55f, 0.55f);
         } else {
             settings.SetLimitedAxis(axis, lo, hi);
         }
