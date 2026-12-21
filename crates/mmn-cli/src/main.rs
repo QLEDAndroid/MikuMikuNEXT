@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use glam::{Quat, Vec3};
 use mmn_core::{
-    solve_all_ik, BoneDef, BoneInherit, BonePose, IkChain, IkLink, ProjectMetadata, Skeleton,
+    BoneDef, BoneInherit, BonePose, IkChain, IkLink, ProjectMetadata, Skeleton,
     SkeletonState,
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
@@ -702,7 +702,9 @@ fn run_offline_render(
         None
     };
 
-    let mut state = skeleton.evaluate_fk(&vec![BonePose::default(); skeleton.len()], true)?;
+    let mut state = mmn_core::SkeletonState::new(skeleton.len());
+    let f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
+    skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
     if let Some(rig) = &phys_rig {
         rig.reset_to_pose(&mut phys_world, &state);
     }
@@ -750,8 +752,7 @@ fn run_offline_render(
         let vmd_frame = (frame_idx as f32 * (30.0 / fps as f32)).round() as u32;
         let poses = sample_vmd_poses(&bone_names, &tracks, vmd_frame);
         let include_after = phys_rig.is_none();
-        let _ = skeleton.evaluate_fk_into(&poses, &mut state, include_after);
-        solve_all_ik(&skeleton, &ik_chains, &mut state);
+        let _ = skeleton.evaluate_fk_and_ik_into(&poses, &ik_chains, &mut state, include_after);
         if let Some(rig) = &mut phys_rig {
             rig.sync_before_physics_with_dt(&mut phys_world, &state, dt);
             phys_world.step_with_collision_steps(dt, 2);
@@ -924,7 +925,9 @@ fn run_qa(
     };
 
     let rest_height = (render_scene.bounds_max.y - render_scene.bounds_min.y).max(1.0);
-    let mut state = skeleton.evaluate_fk(&vec![BonePose::default(); skeleton.len()], true)?;
+    let mut state = mmn_core::SkeletonState::new(skeleton.len());
+    let f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
+    skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
     if let Some(rig) = &phys_rig {
         rig.reset_to_pose(&mut phys_world, &state);
     }
@@ -1002,8 +1005,7 @@ fn run_qa(
 
         let t1 = Instant::now();
         let include_after = phys_rig.is_none();
-        let _ = skeleton.evaluate_fk_into(&poses, &mut state, include_after);
-        solve_all_ik(&skeleton, &ik_chains, &mut state);
+        let _ = skeleton.evaluate_fk_and_ik_into(&poses, &ik_chains, &mut state, include_after);
         let fk_ik_ms = t1.elapsed().as_secs_f64() * 1000.0;
         fk_ik_ms_sum += fk_ik_ms;
 

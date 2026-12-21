@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use glam::{Quat, Vec3};
 use mmn_core::{
-    solve_all_ik, BoneDef, BoneInherit, BonePose, IkChain, IkLink, Skeleton, SkeletonState,
+    BoneDef, BoneInherit, BonePose, IkChain, IkLink, Skeleton, SkeletonState,
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
@@ -199,8 +199,12 @@ impl App {
         if self.physics_enabled {
             if let (Some(world), Some(rig)) = (&mut self.physics_world, &mut self.physics_rig) {
                 let t_phys = Instant::now();
-                let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, false);
-                solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
+                let _ = skeleton.evaluate_fk_and_ik_into(
+                    &self.poses_buf,
+                    &self.ik_chains,
+                    &mut self.skeleton_state,
+                    false,
+                );
                 if looped {
                     rig.reset_to_pose(world, &self.skeleton_state);
                 } else {
@@ -211,13 +215,21 @@ impl App {
                 rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
                 self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
             } else {
-                let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
-                solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
+                let _ = skeleton.evaluate_fk_and_ik_into(
+                    &self.poses_buf,
+                    &self.ik_chains,
+                    &mut self.skeleton_state,
+                    true,
+                );
                 self.last_phys_ms = 0.0;
             }
         } else {
-            let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
-            solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
+            let _ = skeleton.evaluate_fk_and_ik_into(
+                &self.poses_buf,
+                &self.ik_chains,
+                &mut self.skeleton_state,
+                true,
+            );
             self.last_phys_ms = 0.0;
         }
 
@@ -247,8 +259,12 @@ impl App {
                 self.poses_buf.fill(BonePose::default());
                 self.morph_weights_buf.fill(0.0);
             }
-            let _ = skeleton.evaluate_fk_into(&self.poses_buf, &mut self.skeleton_state, true);
-            solve_all_ik(skeleton, &self.ik_chains, &mut self.skeleton_state);
+            let _ = skeleton.evaluate_fk_and_ik_into(
+                &self.poses_buf,
+                &self.ik_chains,
+                &mut self.skeleton_state,
+                true,
+            );
             if let (Some(world), Some(rig)) = (&mut self.physics_world, &self.physics_rig) {
                 rig.reset_to_pose(world, &self.skeleton_state);
             }

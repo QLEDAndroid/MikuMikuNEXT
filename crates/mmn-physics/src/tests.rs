@@ -41,7 +41,7 @@ fn collision_group_and_mask_filtering() {
             shape: ColliderShape::Box {
                 half_extents: Vec3::new(5.0, 0.2, 5.0),
             },
-            position: Vec3::new(0.0, 0.0, 0.0),
+            position: Vec3::new(0.0, 5.0, 0.0),
             mode: BodyMode::Kinematic,
             restitution: 0.8,
             collision_group: 0,
@@ -52,7 +52,7 @@ fn collision_group_and_mask_filtering() {
     let sphere_pass = world_pass
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Sphere { radius: 0.25 },
-            position: Vec3::new(0.0, 1.0, 0.0),
+            position: Vec3::new(0.0, 6.0, 0.0),
             mode: BodyMode::Dynamic,
             mass: 1.0,
             restitution: 0.8,
@@ -71,7 +71,7 @@ fn collision_group_and_mask_filtering() {
             shape: ColliderShape::Box {
                 half_extents: Vec3::new(5.0, 0.2, 5.0),
             },
-            position: Vec3::new(0.0, 0.0, 0.0),
+            position: Vec3::new(0.0, 5.0, 0.0),
             mode: BodyMode::Kinematic,
             restitution: 0.8,
             collision_group: 0,
@@ -82,7 +82,7 @@ fn collision_group_and_mask_filtering() {
     let sphere_hit = world_hit
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Sphere { radius: 0.25 },
-            position: Vec3::new(0.0, 1.0, 0.0),
+            position: Vec3::new(0.0, 6.0, 0.0),
             mode: BodyMode::Dynamic,
             mass: 1.0,
             restitution: 0.8,
@@ -101,13 +101,13 @@ fn collision_group_and_mask_filtering() {
     let (pos_pass, _) = world_pass.get_body_transform(sphere_pass).unwrap();
     let (pos_hit, _) = world_hit.get_body_transform(sphere_hit).unwrap();
     assert!(
-        pos_pass.y < -1.0,
-        "non-colliding sphere should pass through floor, got y={}",
+        pos_pass.y < 4.0,
+        "non-colliding sphere should pass through floor at y=5, got y={}",
         pos_pass.y
     );
     assert!(
-        pos_hit.y >= 0.2,
-        "colliding sphere should stay above/bounce on floor, got y={}",
+        pos_hit.y >= 5.2,
+        "colliding sphere should stay above/bounce on floor at y=5, got y={}",
         pos_hit.y
     );
 }
@@ -1062,7 +1062,7 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
             shape: ColliderShape::Box {
                 half_extents: Vec3::new(2.0, 0.2, 2.0),
             },
-            position: Vec3::new(0.0, 0.0, 0.0),
+            position: Vec3::new(0.0, 5.0, 0.0),
             mode: BodyMode::Kinematic,
             collision_group: 0,
             collision_mask: 0xFFFF,
@@ -1072,7 +1072,7 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
     let skirt_a = world
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Sphere { radius: 0.25 },
-            position: Vec3::new(0.0, 1.0, 0.0),
+            position: Vec3::new(0.0, 6.0, 0.0),
             mode: BodyMode::Dynamic,
             mass: 1.0,
             collision_group: 9,
@@ -1080,13 +1080,13 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
             ..Default::default()
         })
         .unwrap();
-    // Static/kinematic group-9 blocker at y=0.5 directly above `leg` — skirt_a must pass through it!
+    // Static/kinematic group-9 blocker at y=5.5 directly above `leg` — skirt_a must pass through it!
     let _skirt_blocker = world
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Box {
                 half_extents: Vec3::new(2.0, 0.1, 2.0),
             },
-            position: Vec3::new(0.0, 0.6, 0.0),
+            position: Vec3::new(0.0, 5.6, 0.0),
             mode: BodyMode::Kinematic,
             collision_group: 9,
             collision_mask: 0xFDAF,
@@ -1097,7 +1097,7 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
     let ghost = world
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Sphere { radius: 0.25 },
-            position: Vec3::new(0.5, 1.0, 0.0),
+            position: Vec3::new(0.5, 6.0, 0.0),
             mode: BodyMode::Dynamic,
             mass: 1.0,
             collision_group: 0,
@@ -1111,7 +1111,7 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
     let joint_b = world
         .add_rigid_body(&RigidBodyConfig {
             shape: ColliderShape::Sphere { radius: 0.5 },
-            position: Vec3::new(1.2, 0.1, 0.0),
+            position: Vec3::new(1.2, 5.1, 0.0),
             mode: BodyMode::Dynamic,
             mass: 1.0,
             collision_group: 0,
@@ -1123,7 +1123,7 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
         .add_joint_6dof(&Joint6DofConfig {
             body_a: leg,
             body_b: joint_b,
-            position: Vec3::new(1.2, 0.1, 0.0),
+            position: Vec3::new(1.2, 5.1, 0.0),
             rotation: Quat::IDENTITY,
             position_min: Vec3::ZERO,
             position_max: Vec3::ZERO,
@@ -1143,21 +1143,21 @@ fn pmx_collision_mask_polarity_and_joint_pair_disable() {
     let (pos_ghost, _) = world.get_body_transform(ghost).unwrap();
     let (pos_joint_b, _) = world.get_body_transform(joint_b).unwrap();
 
-    // skirt_a passed through y=0.6 blocker (group 9) and rested on y=0.2 top of leg (group 0).
+    // skirt_a passed through y=5.6 blocker (group 9) and rested on y=5.2 top of leg (group 0).
     assert!(
-        pos_skirt.y < 0.6 && pos_skirt.y > 0.2,
+        pos_skirt.y < 5.6 && pos_skirt.y > 5.2,
         "skirt_a should pass group-9 blocker and rest on group-0 leg, got y={}",
         pos_skirt.y
     );
-    // ghost (mask=0x0000) fell straight through everything.
+    // ghost (mask=0x0000) fell straight through both test platforms (stopped by world floor at y=0.25).
     assert!(
-        pos_ghost.y < -1.0,
-        "mask=0x0000 body should collide with nothing, got y={}",
+        pos_ghost.y < 4.0,
+        "mask=0x0000 body should pass through test platforms, got y={}",
         pos_ghost.y
     );
-    // joint_b stayed pinned at y=0.1 without being ejected by overlapping leg.
+    // joint_b stayed pinned at y=5.1 without being ejected by overlapping leg.
     assert!(
-        (pos_joint_b.y - 0.1).abs() < 0.05,
+        (pos_joint_b.y - 5.1).abs() < 0.05,
         "joint-connected overlapping body should not collide with leg, got y={}",
         pos_joint_b.y
     );
@@ -1499,4 +1499,89 @@ fn skirt_ring_zero_locked_spring_joints_drape_downward_without_flaring() {
             tip_mmd.y
         );
     }
+}
+
+#[test]
+fn static_floor_collider_stops_falling_body_at_zero() {
+    let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+    let body = world
+        .add_rigid_body(&RigidBodyConfig {
+            shape: ColliderShape::Sphere { radius: 0.25 },
+            position: Vec3::new(0.0, 2.0, 0.0),
+            mode: BodyMode::Dynamic,
+            mass: 1.0,
+            // Even with mask=0x0000, the built-in floor (group_id=0) must catch it.
+            collision_group: 5,
+            collision_mask: 0x0000,
+            ..Default::default()
+        })
+        .unwrap();
+    world.optimize_broadphase();
+
+    for _ in 0..120 {
+        world.step_single();
+    }
+
+    let (pos, _) = world.get_body_transform(body).unwrap();
+    assert!(pos.is_finite());
+    assert!(
+        pos.y >= 0.0 && pos.y < 0.5,
+        "expected body to rest on y=0 floor, got y={}",
+        pos.y
+    );
+}
+
+#[test]
+fn zero_locked_spring_limits_tighter_for_high_stiffness() {
+    fn run_with_spring(rspr: f32) -> f32 {
+        let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz()).unwrap();
+        let anchor = world
+            .add_rigid_body(&RigidBodyConfig {
+                shape: ColliderShape::Sphere { radius: 0.1 },
+                position: Vec3::new(0.0, 5.0, 0.0),
+                mode: BodyMode::Kinematic,
+                ..Default::default()
+            })
+            .unwrap();
+        let arm = world
+            .add_rigid_body(&RigidBodyConfig {
+                shape: ColliderShape::Box {
+                    half_extents: Vec3::new(0.5, 0.1, 0.1),
+                },
+                position: Vec3::new(0.5, 5.0, 0.0),
+                mode: BodyMode::Dynamic,
+                mass: 1.0,
+                linear_damping: 0.2,
+                angular_damping: 0.2,
+                ..Default::default()
+            })
+            .unwrap();
+        world
+            .add_joint_6dof(&Joint6DofConfig {
+                body_a: anchor,
+                body_b: arm,
+                position: Vec3::new(0.0, 5.0, 0.0),
+                rotation: Quat::IDENTITY,
+                position_min: Vec3::ZERO,
+                position_max: Vec3::ZERO,
+                rotation_min: Vec3::ZERO,
+                rotation_max: Vec3::ZERO,
+                position_spring: Vec3::ZERO,
+                rotation_spring: Vec3::splat(rspr),
+            })
+            .unwrap();
+        world.optimize_broadphase();
+        for _ in 0..90 {
+            world.step_single();
+        }
+        let (pos, _) = world.get_body_transform(arm).unwrap();
+        5.0 - pos.y
+    }
+
+    let soft_drop = run_with_spring(1.0);
+    let stiff_drop = run_with_spring(500.0);
+    assert!(
+        soft_drop > stiff_drop,
+        "soft spring (drop={soft_drop}) should flex further than stiff spring (drop={stiff_drop})"
+    );
 }

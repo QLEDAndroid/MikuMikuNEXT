@@ -135,6 +135,10 @@ public:
         }
         const uint32_t ga = inGroup1.GetGroupID();
         const uint32_t gb = inGroup2.GetGroupID();
+        // World floor (group_id == 0) always collides with dynamic bodies regardless of PMX mask.
+        if (ga == 0 || gb == 0) {
+            return true;
+        }
         if (ga > 0 && gb > 0 && ga <= kMaxMatrixBodies && gb <= kMaxMatrixBodies) {
             const uint32_t ia = ga - 1;
             const uint32_t ib = gb - 1;
@@ -212,8 +216,26 @@ struct MmnJoltWorld {
         phys_settings.mNumVelocitySteps = 6;
         phys_settings.mNumPositionSteps = 2;
         phys_settings.mBaumgarte = 0.35f;
+        phys_settings.mPenetrationSlop = 0.004f;
+        phys_settings.mSpeculativeContactDistance = 0.015f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
+
+        // Built-in y = 0 static floor collider (group_id == 0 bypasses PMX bitmask filter).
+        JPH::BodyCreationSettings floor_settings(
+            new JPH::BoxShape(JPH::Vec3(100.0f, 0.5f, 100.0f)),
+            JPH::RVec3(0.0, -0.5, 0.0),
+            JPH::Quat::sIdentity(),
+            JPH::EMotionType::Static,
+            Layers::NON_MOVING
+        );
+        floor_settings.mFriction = 0.5f;
+        floor_settings.mRestitution = 0.0f;
+        floor_settings.mCollisionGroup = JPH::CollisionGroup(group_filter.GetPtr(), 0, 0);
+        physics_system.GetBodyInterface().CreateAndAddBody(
+            floor_settings,
+            JPH::EActivation::DontActivate
+        );
     }
 };
 
@@ -409,8 +431,14 @@ bool mmn_jolt_world_add_joint_6dof(
             settings.MakeFixedAxis(axis);
         } else if (is_zero_locked) {
             // In PMX/Bullet, zero angular limits with nonzero spring stiffness act as a
-            // flexible spring joint rather than a rigid weld (prevents stiff/flared skirts & hair).
-            settings.SetLimitedAxis(axis, -0.55f, 0.55f);
+            // flexible spring joint. Scale slack inversely with sqrt(rspr) so structural
+            // joints hold shape while soft skirt/hair springs drape cleanly without clipping.
+            const float lim = std::clamp(
+                0.45f / std::sqrt(1.0f + desc->rotation_spring[i] * 0.05f),
+                0.12f,
+                0.45f
+            );
+            settings.SetLimitedAxis(axis, -lim, lim);
         } else {
             settings.SetLimitedAxis(axis, lo, hi);
         }

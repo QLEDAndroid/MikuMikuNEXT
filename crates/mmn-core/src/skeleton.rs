@@ -261,6 +261,64 @@ impl Skeleton {
         Ok(())
     }
 
+    /// Evaluates FK + Bone Append/Grant interleaved with IK chains by `deform_layer`.
+    ///
+    /// Matches MMD's layer-by-layer evaluation order so models with multi-layer arm/twist/sleeve
+    /// IK helpers inherit solved IK rotations instead of identity.
+    pub fn evaluate_fk_and_ik_into(
+        &self,
+        poses: &[BonePose],
+        chains: &[crate::ik::IkChain],
+        state: &mut SkeletonState,
+        include_after_physics: bool,
+    ) -> Result<(), SkeletonError> {
+        if poses.len() != self.bones.len() {
+            return Err(SkeletonError::PoseLengthMismatch {
+                expected: self.bones.len(),
+                actual: poses.len(),
+            });
+        }
+        if state.world_matrices.len() != self.bones.len() {
+            *state = SkeletonState::new(self.bones.len());
+        }
+        if chains.is_empty() {
+            return self.evaluate_fk_into(poses, state, include_after_physics);
+        }
+        self.eval_order_with_ik(&self.order_before_physics, false, poses, chains, state);
+        if include_after_physics {
+            self.eval_order_with_ik(&self.order_after_physics, true, poses, chains, state);
+        }
+        Ok(())
+    }
+
+    fn eval_order_with_ik(
+        &self,
+        order: &[usize],
+        after_physics: bool,
+        poses: &[BonePose],
+        chains: &[crate::ik::IkChain],
+        state: &mut SkeletonState,
+    ) {
+        let mut cursor = 0usize;
+        while cursor < order.len() {
+            let layer = self.bones[order[cursor]].deform_layer;
+            while cursor < order.len() && self.bones[order[cursor]].deform_layer == layer {
+                self.evaluate_single_bone(order[cursor], poses, state);
+                cursor += 1;
+            }
+            for chain in chains {
+                if chain.ik_bone < self.bones.len() {
+                    let ik_bone = &self.bones[chain.ik_bone];
+                    if ik_bone.deform_after_physics == after_physics
+                        && ik_bone.deform_layer == layer
+                    {
+                        crate::ik::solve_ik_chain(self, chain, state);
+                    }
+                }
+            }
+        }
+    }
+
     /// Recomputes world and skinning matrices for a bone and its descendants
     /// after an external local rotation/translation update (such as IK).
     pub fn update_world_from(&self, root_idx: usize, state: &mut SkeletonState) {
