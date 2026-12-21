@@ -106,6 +106,7 @@ pub struct MmdRenderer {
     camera_buf: wgpu::Buffer,
     camera_bg: wgpu::BindGroup,
     raycast_buf: wgpu::Buffer,
+    shadow_pass_bg: wgpu::BindGroup,
     raycast_bg: wgpu::BindGroup,
     shadow_view: wgpu::TextureView,
     shadow_res: u32,
@@ -355,6 +356,37 @@ impl MmdRenderer {
             ],
         });
 
+        let shadow_pass_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-shadow-pass-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let shadow_pass_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mmn-shadow-pass-layout"),
+            bind_group_layouts: &[&shadow_pass_bgl, &material_bgl],
+            push_constant_ranges: &[],
+        });
+
         let raycast_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mmn-raycast-wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/raycast.wgsl").into()),
@@ -368,7 +400,7 @@ impl MmdRenderer {
         let raycast_shadow_pipeline =
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("mmn-raycast-shadow"),
-                layout: Some(&raycast_layout),
+                layout: Some(&shadow_pass_layout),
                 vertex: wgpu::VertexState {
                     module: &raycast_shader,
                     entry_point: Some("vs_shadow"),
@@ -507,6 +539,20 @@ impl MmdRenderer {
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let shadow_pass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-shadow-pass-bg"),
+            layout: &shadow_pass_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: raycast_buf.as_entire_binding(),
+                },
+            ],
+        });
         let raycast_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mmn-raycast-bg"),
             layout: &raycast_bgl,
@@ -563,6 +609,7 @@ impl MmdRenderer {
             camera_buf,
             camera_bg,
             raycast_buf,
+            shadow_pass_bg,
             raycast_bg,
             shadow_view,
             shadow_res,
@@ -825,7 +872,7 @@ impl MmdRenderer {
             });
             if scene.vertex_count > 0 && scene.index_count > 0 {
                 spass.set_pipeline(&self.raycast_shadow_pipeline);
-                spass.set_bind_group(0, &self.raycast_bg, &[]);
+                spass.set_bind_group(0, &self.shadow_pass_bg, &[]);
                 spass.set_vertex_buffer(0, scene.skinned_vertex_buf.slice(..));
                 spass.set_index_buffer(scene.index_buf.slice(..), wgpu::IndexFormat::Uint32);
                 for mat in &scene.materials {
