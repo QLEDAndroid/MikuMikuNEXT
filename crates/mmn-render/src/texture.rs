@@ -101,7 +101,10 @@ pub fn load_texture_file(path: &Path) -> Result<AnimatedTexture, TextureDecodeEr
 }
 
 /// Decodes texture bytes using the lowercase file extension hint (`dds`, `gif`, etc.).
-pub fn decode_texture_bytes(bytes: &[u8], ext: &str) -> Result<AnimatedTexture, TextureDecodeError> {
+pub fn decode_texture_bytes(
+    bytes: &[u8],
+    ext: &str,
+) -> Result<AnimatedTexture, TextureDecodeError> {
     match ext {
         "dds" => Ok(AnimatedTexture::single(decode_dds(bytes)?)),
         "gif" => decode_gif(bytes),
@@ -416,7 +419,10 @@ mod tests {
         let decoded = decode_dds(&buf).expect("decode test dds");
         assert_eq!(decoded.width, 2);
         assert_eq!(decoded.height, 2);
-        assert!(decoded.has_alpha, "semi-transparent pixel should flag alpha");
+        assert!(
+            decoded.has_alpha,
+            "semi-transparent pixel should flag alpha"
+        );
         assert_eq!(decoded.rgba, pixels);
     }
 
@@ -428,12 +434,27 @@ mod tests {
             let f0 = RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
             let f1 = RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255]));
             let f2 = RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 255, 255]));
-            enc.encode_frame(Frame::from_parts(f0, 0, 0, Delay::from_numer_denom_ms(100, 1)))
-                .expect("encode frame 0");
-            enc.encode_frame(Frame::from_parts(f1, 0, 0, Delay::from_numer_denom_ms(200, 1)))
-                .expect("encode frame 1");
-            enc.encode_frame(Frame::from_parts(f2, 0, 0, Delay::from_numer_denom_ms(100, 1)))
-                .expect("encode frame 2");
+            enc.encode_frame(Frame::from_parts(
+                f0,
+                0,
+                0,
+                Delay::from_numer_denom_ms(100, 1),
+            ))
+            .expect("encode frame 0");
+            enc.encode_frame(Frame::from_parts(
+                f1,
+                0,
+                0,
+                Delay::from_numer_denom_ms(200, 1),
+            ))
+            .expect("encode frame 1");
+            enc.encode_frame(Frame::from_parts(
+                f2,
+                0,
+                0,
+                Delay::from_numer_denom_ms(100, 1),
+            ))
+            .expect("encode frame 2");
         }
 
         let anim = decode_gif(&out).expect("decode animated gif");

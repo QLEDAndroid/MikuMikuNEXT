@@ -253,9 +253,10 @@ fn main() -> Result<()> {
         }
         Commands::Shader { command } => match command {
             ShaderCommands::Check { pack_dir } => {
-                let report = mmn_render::validate_shader_pack_dir(&pack_dir).with_context(|| {
-                    format!("shader pack validation failed: {}", pack_dir.display())
-                })?;
+                let report =
+                    mmn_render::validate_shader_pack_dir(&pack_dir).with_context(|| {
+                        format!("shader pack validation failed: {}", pack_dir.display())
+                    })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
         },

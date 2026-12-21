@@ -324,10 +324,7 @@ fn fs_main() -> @location(0) vec4<f32> {
 
     #[test]
     fn shader_pack_manifest_and_wgsl_validate_cleanly() {
-        let dir = std::env::temp_dir().join(format!(
-            "mmn_shader_pack_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("mmn_shader_pack_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp pack dir");
 
@@ -346,8 +343,8 @@ shaders = ["main.wgsl"]
         assert_eq!(report.license, "MIT");
         assert_eq!(report.validated_shaders, vec!["main.wgsl"]);
 
-        let registry = ShaderPackRegistry::discover(dir.parent().unwrap_or(&dir))
-            .expect("registry discover");
+        let registry =
+            ShaderPackRegistry::discover(dir.parent().unwrap_or(&dir)).expect("registry discover");
         assert!(registry.get("test-pack").is_some());
 
         // Broken WGSL must fail validation.
