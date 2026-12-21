@@ -60,6 +60,7 @@ struct LockedJointAnchor {
     body_b: BodyHandle,
     anchor_in_a: Vec3,
     anchor_in_b: Vec3,
+    body_b_is_dynamic: bool,
 }
 
 /// Bound PMX rigid-body and joint rig inside a [`JoltPhysicsWorld`].
@@ -228,6 +229,7 @@ impl PmxPhysicsRig {
                             body_b: bodies[b].handle,
                             anchor_in_a: ra.inverse() * (joint_pos_jolt - pa),
                             anchor_in_b: rb.inverse() * (joint_pos_jolt - pb),
+                            body_b_is_dynamic: bodies[b].mode == BodyMode::Dynamic,
                         });
                     }
                 }
@@ -299,6 +301,34 @@ impl PmxPhysicsRig {
             }
         }
         (max_stretch, worst_joint)
+    }
+
+    /// Projects dynamic bodies on linear-locked joints back toward body A's anchor
+    /// when fast VMD drops/cuts cause separation exceeding `0.65` MMD units.
+    pub fn clamp_locked_joints(&self, world: &mut JoltPhysicsWorld) {
+        let max_sep_m = 0.65 * MMD_TO_METERS;
+        let target_sep_m = 0.50 * MMD_TO_METERS;
+        for j in &self.locked_joints {
+            if !j.body_b_is_dynamic {
+                continue;
+            }
+            let (Ok((pa, ra)), Ok((pb, rb))) = (
+                world.get_body_transform(j.body_a),
+                world.get_body_transform(j.body_b),
+            ) else {
+                continue;
+            };
+            let wa = pa + ra * j.anchor_in_a;
+            let wb = pb + rb * j.anchor_in_b;
+            let delta = wb - wa;
+            let dist = delta.length();
+            if dist.is_finite() && dist > max_sep_m && dist > 1e-6 {
+                let new_pb = wa + (delta / dist) * target_sep_m - rb * j.anchor_in_b;
+                if new_pb.is_finite() {
+                    let _ = world.set_body_transform(j.body_b, new_pb, rb);
+                }
+            }
+        }
     }
 
     /// Returns the opaque handle of body `index`, if in bounds.

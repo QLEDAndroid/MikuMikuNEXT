@@ -755,6 +755,7 @@ fn run_offline_render(
         if let Some(rig) = &mut phys_rig {
             rig.sync_before_physics_with_dt(&mut phys_world, &state, dt);
             phys_world.step_with_collision_steps(dt, 2);
+            rig.clamp_locked_joints(&mut phys_world);
             rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
         }
 
@@ -1020,6 +1021,7 @@ fn run_qa(
                 sync_before_ms_sum += ts.elapsed().as_secs_f64() * 1000.0;
                 let tj = Instant::now();
                 phys_world.step_with_collision_steps(sub_dt, 2);
+                rig.clamp_locked_joints(&mut phys_world);
                 jolt_step_ms_sum += tj.elapsed().as_secs_f64() * 1000.0;
             }
             let ta = Instant::now();

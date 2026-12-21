@@ -221,10 +221,11 @@ struct MmnJoltWorld {
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
 
-        // Built-in y = 0 static floor collider (group_id == 0 bypasses PMX bitmask filter).
+        // Built-in y = -0.08 static floor collider (group_id == 0 bypasses PMX bitmask filter).
+        // Slightly below 0.0 so thick cape/hem colliders starting near y=0 never wedge upward.
         JPH::BodyCreationSettings floor_settings(
             new JPH::BoxShape(JPH::Vec3(100.0f, 0.5f, 100.0f)),
-            JPH::RVec3(0.0, -0.5, 0.0),
+            JPH::RVec3(0.0, -0.58, 0.0),
             JPH::Quat::sIdentity(),
             JPH::EMotionType::Static,
             Layers::NON_MOVING

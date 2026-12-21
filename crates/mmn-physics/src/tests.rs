@@ -1525,8 +1525,8 @@ fn static_floor_collider_stops_falling_body_at_zero() {
     let (pos, _) = world.get_body_transform(body).unwrap();
     assert!(pos.is_finite());
     assert!(
-        pos.y >= 0.0 && pos.y < 0.5,
-        "expected body to rest on y=0 floor, got y={}",
+        pos.y >= -0.08 && pos.y < 0.5,
+        "expected body to rest on y=-0.08 floor, got y={}",
         pos.y
     );
 }

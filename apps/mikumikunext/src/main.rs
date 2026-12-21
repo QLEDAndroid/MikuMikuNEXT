@@ -210,6 +210,7 @@ impl App {
                 }
                 // Cap live viewport physics to 1 fixed 60 Hz step per rendered frame (no spiral of death).
                 world.step_single();
+                rig.clamp_locked_joints(world);
                 rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
                 self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
             } else {
