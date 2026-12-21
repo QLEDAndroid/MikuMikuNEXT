@@ -10,7 +10,7 @@
 
 ## Token-Saver Stack (Match 9Router Settings)
 - **RTK (Tool Output Compression):** Always prefix noisy shell commands (`git`, `rg`, `ls`, `gh`, `cargo`) with `rtk` (or pass `-q` / `Select-Object -Last 30` if unavailable). Never dump whole files or scan `vendor/` / `tools/`.
-- **Caveman (Full Mode):** Chat/status replies use terse fragments, drop filler/articles, answer first (`file:line — change`, `CI #id: green`). Keep code, comments, docs, and commits in clean normal English; break terse mode only for destructive warnings or architectural questions.
+- **Caveman (Full Mode, synced from `JuliusBrussee/caveman`):** Answer first, zero ceremony, articles optional, one idea per sentence (`<=20` words). Never drop negations (`not`/`never`/`no`/`only`/`except`), keep code/commands/paths/numbers/errors verbatim, avoid invented abbreviations or arrows, bounded tool status, never perform caveman. Keep code, comments, docs, commits, PRs, and third-party messages in clean normal English; break terse mode for security warnings, irreversible actions, step order, confusion, or user questions/options.
 - **Lazy Senior Dev / Ponytail (Full Mode — Ladder Enforced):**
   1. Reuse Rust `std` and already-installed workspace crates (`glam`, `serde`, `thiserror`) before adding any new dependency.
   2. Strict YAGNI: write the smallest working, well-tested implementation for the current milestone story—no speculative abstractions, no unused traits/helpers, prefer deleting dead code over adding layers.
