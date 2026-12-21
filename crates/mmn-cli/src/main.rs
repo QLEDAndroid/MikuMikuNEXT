@@ -725,17 +725,7 @@ fn run_offline_render(
     let fps_str = fps.to_string();
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-s",
-        &res_str,
-        "-r",
-        &fps_str,
-        "-i",
-        "-",
+        "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &res_str, "-r", &fps_str, "-i", "-",
     ]);
     if let Some(apath) = audio_path {
         cmd.arg("-i").arg(apath);
@@ -828,7 +818,11 @@ fn run_offline_render(
     let output = ffmpeg.wait_with_output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("ffmpeg render failed ({}): {}", output.status, stderr.trim());
+        bail!(
+            "ffmpeg render failed ({}): {}",
+            output.status,
+            stderr.trim()
+        );
     }
     println!(
         "Rendered {} frames ({}x{} @ {} fps, shader={}) to {}",
