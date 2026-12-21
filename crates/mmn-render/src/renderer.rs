@@ -667,8 +667,16 @@ impl MmdRenderer {
         };
         let vs_main = manifest.entry_points.vs_main.as_str();
         let fs_main = manifest.entry_points.fs_main.as_str();
-        let vs_edge = manifest.entry_points.vs_edge.as_deref().unwrap_or("vs_edge");
-        let fs_edge = manifest.entry_points.fs_edge.as_deref().unwrap_or("fs_edge");
+        let vs_edge = manifest
+            .entry_points
+            .vs_edge
+            .as_deref()
+            .unwrap_or("vs_edge");
+        let fs_edge = manifest
+            .entry_points
+            .fs_edge
+            .as_deref()
+            .unwrap_or("fs_edge");
 
         self.raycast_shadow_pipeline =
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

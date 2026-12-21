@@ -311,11 +311,12 @@ impl PmxPhysicsRig {
                     let (_, rot_mmd, pos_mmd) = body_mmd_world.to_scale_rotation_translation();
                     let target_pos = mmd_to_jolt_position(pos_mmd);
                     let target_rot = mmd_quat_to_jolt(rot_mmd);
-                    let is_jump_cut = world
-                        .get_body_transform(body.handle)
-                        .is_ok_and(|(cur_pos, _)| {
-                            (target_pos - cur_pos).length() > 4.0 * MMD_TO_METERS
-                        });
+                    let is_jump_cut =
+                        world
+                            .get_body_transform(body.handle)
+                            .is_ok_and(|(cur_pos, _)| {
+                                (target_pos - cur_pos).length() > 4.0 * MMD_TO_METERS
+                            });
                     if is_jump_cut {
                         let _ = world.reset_body_transform(body.handle, target_pos, target_rot);
                     } else {
