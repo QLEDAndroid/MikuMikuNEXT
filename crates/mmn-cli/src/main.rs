@@ -474,6 +474,17 @@ fn main() -> Result<()> {
                 .with_context(|| format!("failed to load EMD: {}", emd.display()))?;
             let mut sidecar = MaterialSidecar::default();
             for (idx, mat) in m.materials.iter().enumerate() {
+                let vis = doc.visible_for_subset(idx);
+                if vis == Some(false) {
+                    sidecar.materials.insert(
+                        mat.name_local.clone(),
+                        MaterialOverride {
+                            visible: Some(false),
+                            ..Default::default()
+                        },
+                    );
+                    continue;
+                }
                 if let Some(rel_fx) = doc.effect_for_subset(idx) {
                     let fx_path = emd
                         .parent()
@@ -483,6 +494,7 @@ fn main() -> Result<()> {
                         let ov = MaterialOverride {
                             albedo_tex: params.albedo_map.map(|p| p.to_string_lossy().to_string()),
                             normal_tex: params.normal_map.map(|p| p.to_string_lossy().to_string()),
+                            visible: vis.filter(|&v| !v),
                             ..Default::default()
                         };
                         sidecar.materials.insert(mat.name_local.clone(), ov);

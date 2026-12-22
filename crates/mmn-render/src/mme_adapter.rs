@@ -97,6 +97,9 @@ pub struct EmdDocument {
     pub visible: Option<bool>,
     /// Per-material subset effect path keyed by PMX material index (`Obj[N] = path.fx`).
     pub subset_effects: BTreeMap<usize, String>,
+    /// Per-material subset visibility keyed by PMX material index (`Obj[N].show = false`).
+    #[serde(default)]
+    pub subset_visibility: BTreeMap<usize, bool>,
 }
 
 impl EmdDocument {
@@ -129,6 +132,10 @@ impl EmdDocument {
                     doc.default_effect = Some(normalize_fx_path(val));
                 } else if key.eq_ignore_ascii_case("Obj.show") {
                     doc.visible = parse_bool_str(val);
+                } else if let Some(idx) = parse_obj_subset_show_index(key) {
+                    if let Some(vis) = parse_bool_str(val) {
+                        doc.subset_visibility.insert(idx, vis);
+                    }
                 } else if let Some(idx) = parse_obj_subset_index(key) {
                     doc.subset_effects.insert(idx, normalize_fx_path(val));
                 }
@@ -148,6 +155,14 @@ impl EmdDocument {
             .get(&index)
             .or(self.default_effect.as_ref())
             .map(|s| s.as_str())
+    }
+
+    /// Resolves visibility for material subset `index`, falling back to `Obj.show`.
+    pub fn visible_for_subset(&self, index: usize) -> Option<bool> {
+        self.subset_visibility
+            .get(&index)
+            .copied()
+            .or(self.visible)
     }
 }
 
@@ -731,6 +746,12 @@ fn parse_obj_subset_index(key: &str) -> Option<usize> {
     inner.trim().parse::<usize>().ok()
 }
 
+fn parse_obj_subset_show_index(key: &str) -> Option<usize> {
+    let lower = key.to_ascii_lowercase();
+    let inner = lower.strip_prefix("obj[")?.strip_suffix("].show")?;
+    inner.trim().parse::<usize>().ok()
+}
+
 fn non_empty_define<'a>(defines: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
     defines
         .get(key)
@@ -811,11 +832,16 @@ Version = 3
 [Effect]
 Obj = FX\NormalMaps\PDA FT Miku.fx
 Obj.show = true
+Obj[3].show = false
 Obj[4] = FX\Boots\1.fx
+Obj[11].show = false
 Obj[21] = FX\NormalMaps\fx.fx
 "#;
         let emd_doc = EmdDocument::parse(emd);
         assert_eq!(emd_doc.visible, Some(true));
+        assert_eq!(emd_doc.visible_for_subset(3), Some(false));
+        assert_eq!(emd_doc.visible_for_subset(11), Some(false));
+        assert_eq!(emd_doc.visible_for_subset(4), Some(true));
         assert_eq!(emd_doc.effect_for_subset(4), Some("FX/Boots/1.fx"));
         assert_eq!(emd_doc.effect_for_subset(21), Some("FX/NormalMaps/fx.fx"));
         assert_eq!(

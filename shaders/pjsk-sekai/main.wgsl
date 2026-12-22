@@ -152,7 +152,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cel = select(cel_cloth, cel_skin, cls == 1);
     let cloth_shadow = select(vec3<f32>(0.41, 0.40, 0.58), vec3<f32>(0.38, 0.42, 0.60), cls == 2);
     let shadow_col = select(cloth_shadow, vec3<f32>(0.64, 0.48, 0.50), cls == 1);
-    let lit_col = select(vec3<f32>(0.70, 0.73, 0.77), vec3<f32>(0.78, 0.73, 0.71), cls == 1);
+    let lit_col = select(vec3<f32>(0.70, 0.73, 0.77), vec3<f32>(0.75, 0.70, 0.68), cls == 1);
     let skin_cheek_wrap = select(vec3<f32>(0.0), vec3<f32>(0.08, 0.03, 0.025) * smoothstep(0.65, 0.05, max(ndotl_raw, 0.0)), cls == 1);
     let shade = select(mix(shadow_col, lit_col, cel) - skin_cheek_wrap, vec3<f32>(1.0), cls == 5);
 
@@ -171,8 +171,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     let stage_fill = select(albedo * hemi_ibl * 0.14, vec3<f32>(0.0), cls == 5);
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
-    let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
-    let rim = select(mix(vec3<f32>(0.52, 0.98, 1.0), raycast.sky_color.rgb, 0.30) * rim_term * 0.52, vec3<f32>(0.0), cls == 5);
+    let ndotv_inv = clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0);
+    let rim_default = smoothstep(0.50, 0.66, ndotv_inv) * rim_gate * 0.52;
+    let rim_tights = pow(ndotv_inv, 3.0) * rim_gate * 0.22;
+    let rim_term = select(rim_default, rim_tights, cls == 4);
+    let rim = select(mix(vec3<f32>(0.52, 0.98, 1.0), raycast.sky_color.rgb, 0.30) * rim_term, vec3<f32>(0.0), cls == 5);
 
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
     let out_rgb = max((albedo * shade + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));

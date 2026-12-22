@@ -327,9 +327,11 @@ bool mmn_jolt_world_add_body(
     settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 2.4f);
     settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 4.0f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
-    settings.mFriction = std::max(0.0f, desc->friction);
+    settings.mFriction = is_dynamic
+        ? std::clamp(desc->friction, 0.0f, 0.35f)
+        : std::max(0.0f, desc->friction);
     settings.mMaxLinearVelocity = 12.0f;
-    settings.mMaxAngularVelocity = 4.2f;
+    settings.mMaxAngularVelocity = 3.8f;
     settings.mAllowSleeping = false;
 
     if (is_dynamic) {
@@ -460,7 +462,7 @@ bool mmn_jolt_world_add_joint_6dof(
                 0.90f
             );
             // Cap angular motor torque so floor-resting capes/cloth flatten under 1g gravity.
-            ms.SetTorqueLimit(0.85f);
+            ms.SetTorqueLimit(0.45f);
             settings.mMotorSettings[axis] = ms;
         }
     }
@@ -621,8 +623,8 @@ void mmn_jolt_world_step(MmnJoltWorld *world, float dt_seconds, int32_t collisio
         }
         JPH::Vec3 v = bi.GetLinearVelocity(id);
         bool modified = false;
-        if (v.GetY() > 1.2f) {
-            v.SetY(1.2f + (v.GetY() - 1.2f) * 0.65f);
+        if (v.GetY() > 0.8f) {
+            v.SetY(0.8f + (v.GetY() - 0.8f) * 0.50f);
             modified = true;
         }
         const float speed_sq = v.LengthSq();
@@ -634,6 +636,17 @@ void mmn_jolt_world_step(MmnJoltWorld *world, float dt_seconds, int32_t collisio
         }
         if (modified) {
             bi.SetLinearVelocity(id, v);
+        }
+
+        // Gently damp high rotational whip so twin-tails/capes settle behind the torso
+        // instead of wrapping across shoulders or curling upward off the floor.
+        JPH::Vec3 w = bi.GetAngularVelocity(id);
+        const float ang_sq = w.LengthSq();
+        if (ang_sq > 6.25f) {
+            const float ang = std::sqrt(ang_sq);
+            const float target = 2.5f + (ang - 2.5f) * 0.70f;
+            w *= (target / ang);
+            bi.SetAngularVelocity(id, w);
         }
     }
 }

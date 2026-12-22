@@ -1,0 +1,34 @@
+version = 1
+
+[materials."Cape ao"]
+visible = false
+
+[materials."Chest ao"]
+visible = false
+
+[materials."Dress ao"]
+visible = false
+
+[materials.Eyeshine]
+visible = false
+
+[materials."Hair ao"]
+visible = false
+
+[materials.Hairend]
+visible = false
+
+[materials."Hairend ao"]
+visible = false
+
+[materials."Head ao"]
+visible = false
+
+[materials."Mouth ao"]
+visible = false
+
+[materials."Shoes ao"]
+visible = false
+
+[materials."Skin ao"]
+visible = false
