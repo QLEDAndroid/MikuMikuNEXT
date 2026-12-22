@@ -118,9 +118,9 @@ enum Commands {
         /// Optional repeatable VMD motion paths (matched positionally to `--model`)
         #[arg(long)]
         motion: Vec<PathBuf>,
-        /// Optional static stage PMX/PMD model path appended to the scene
+        /// Optional repeatable stage PMX/PMD model paths (auto-loads sibling `.vmd` if present)
         #[arg(long)]
-        stage: Option<PathBuf>,
+        stage: Vec<PathBuf>,
         /// Optional repeatable `x,y,z` world offsets (matched positionally to `--model`)
         #[arg(long)]
         offset: Vec<String>,
@@ -484,7 +484,7 @@ fn main() -> Result<()> {
             run_offline_render(
                 &model,
                 &motion,
-                stage.as_deref(),
+                &stage,
                 &offset,
                 camera.as_deref(),
                 light.as_deref(),
@@ -1203,7 +1203,7 @@ fn load_model_scene(
 fn run_offline_render(
     model_paths: &[PathBuf],
     motion_paths: &[PathBuf],
-    stage_path: Option<&std::path::Path>,
+    stage_paths: &[PathBuf],
     offsets: &[String],
     camera_path: Option<&std::path::Path>,
     light_path: Option<&std::path::Path>,
@@ -1322,26 +1322,66 @@ fn run_offline_render(
         });
     }
 
-    let mut stage_visibility: Option<(mmn_render::SceneSlice, Vec<(u32, bool)>)> = None;
-    if let Some(spath) = stage_path {
-        let (_pmx, _skel, _ik, _names, stage_scene) = load_model_scene(spath, None, None)?;
-        let stage_slice = composite_scene.append_scene(&stage_scene);
+    for spath in stage_paths {
+        let (pmx_opt, skeleton, ik_chains, bone_names, stage_scene) =
+            load_model_scene(spath, None, None)?;
         let sibling_vmd = spath.with_extension("vmd");
-        if sibling_vmd.is_file() {
-            if let Ok(sbytes) = std::fs::read(&sibling_vmd) {
-                if let Ok(smodel) = vmd::parse(&sbytes, &Limits::default()) {
-                    let mut vis_keys: Vec<(u32, bool)> = smodel
-                        .ik_frames
+        let (tracks, morph_tracks, visibility_keys) = if sibling_vmd.is_file() {
+            let sbytes = std::fs::read(&sibling_vmd)
+                .with_context(|| format!("failed to read stage VMD: {}", sibling_vmd.display()))?;
+            let smodel = vmd::parse(&sbytes, &Limits::default())?;
+            let btracks = build_vmd_tracks(&smodel);
+            let morph_lookup: HashMap<&str, usize> = pmx_opt
+                .as_ref()
+                .map(|m| {
+                    m.morphs
                         .iter()
-                        .map(|k| (k.frame, k.display))
-                        .collect();
-                    vis_keys.sort_by_key(|(f, _)| *f);
-                    if !vis_keys.is_empty() {
-                        stage_visibility = Some((stage_slice, vis_keys));
-                    }
+                        .enumerate()
+                        .map(|(i, mf)| (mf.name_local.as_str(), i))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut mtracks: HashMap<usize, Vec<(u32, f32)>> = HashMap::new();
+            for kf in &smodel.morph_frames {
+                if let Some(&midx) = morph_lookup.get(kf.name.as_str()) {
+                    mtracks.entry(midx).or_default().push((kf.frame, kf.weight));
                 }
             }
-        }
+            for keys in mtracks.values_mut() {
+                keys.sort_by_key(|(f, _)| *f);
+            }
+            let mut vis_keys: Vec<(u32, bool)> = smodel
+                .ik_frames
+                .iter()
+                .map(|k| (k.frame, k.display))
+                .collect();
+            vis_keys.sort_by_key(|(f, _)| *f);
+            (btracks, mtracks, vis_keys)
+        } else {
+            (HashMap::new(), HashMap::new(), Vec::new())
+        };
+
+        let mut state = mmn_core::SkeletonState::new(skeleton.len());
+        let f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
+        skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
+        let mut slice_scene = stage_scene;
+        slice_scene.update_skeleton(&state);
+        let slice = composite_scene.append_scene(&slice_scene);
+        let morph_len = pmx_opt.as_ref().map_or(0, |m| m.morphs.len());
+        actors.push(RenderActor {
+            pmx_opt,
+            skeleton,
+            ik_chains,
+            bone_names,
+            tracks,
+            morph_tracks,
+            morph_weights: vec![0.0_f32; morph_len],
+            visibility_keys,
+            phys_session: None,
+            state,
+            slice,
+            offset: Vec3::ZERO,
+        });
     }
 
     let (camera_track, mut light_frames) = if let Some(cpath) = camera_path {
@@ -1542,10 +1582,6 @@ fn run_offline_render(
                     !vis,
                 );
             }
-        }
-        if let Some((slice, vis_keys)) = &stage_visibility {
-            let vis = visible_at(vis_keys, vmd_frame);
-            gpu_scene.set_slice_hidden(slice.material_offset, slice.material_count, !vis);
         }
 
         let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)?;
