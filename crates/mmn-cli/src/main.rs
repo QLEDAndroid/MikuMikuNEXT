@@ -1686,7 +1686,13 @@ fn run_offline_render(
                         let u = mat.to_uniform();
                         let hidden = mat.diffuse[3] <= 0.001;
                         let is_trans = mat.diffuse[3] < 0.98;
-                        gpu_scene.update_material_uniform(&ctx.queue, start + li, &u, hidden, is_trans);
+                        gpu_scene.update_material_uniform(
+                            &ctx.queue,
+                            start + li,
+                            &u,
+                            hidden,
+                            is_trans,
+                        );
                     }
                 }
             }
