@@ -1518,6 +1518,7 @@ fn run_offline_render(
         .apply_shader_spec(&ctx, effective_shader)
         .map_err(|e| anyhow::anyhow!(e))?;
     let mut gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
+    let mut forced_hidden = vec![false; composite_scene.materials.len()];
     if let Some(emm_p) = emm_path {
         if let Ok(emm_src) = std::fs::read_to_string(emm_p) {
             let emm_doc = mmn_render::EmmDocument::parse(&emm_src);
@@ -1547,6 +1548,11 @@ fn run_offline_render(
                         }
                         if let Some(actor) = actors.get(ai) {
                             if model_hidden {
+                                let s = actor.slice.material_offset;
+                                let e = (s + actor.slice.material_count).min(forced_hidden.len());
+                                for f in &mut forced_hidden[s.min(e)..e] {
+                                    *f = true;
+                                }
                                 gpu_scene.set_slice_hidden(
                                     actor.slice.material_offset,
                                     actor.slice.material_count,
@@ -1566,11 +1572,11 @@ fn run_offline_render(
                                             .get(&mat_fx_key)
                                             .is_some_and(|v| v.eq_ignore_ascii_case("none"));
                                     if hide_mat {
-                                        gpu_scene.set_slice_hidden(
-                                            actor.slice.material_offset + mi,
-                                            1,
-                                            true,
-                                        );
+                                        let gidx = actor.slice.material_offset + mi;
+                                        if let Some(f) = forced_hidden.get_mut(gidx) {
+                                            *f = true;
+                                        }
+                                        gpu_scene.set_slice_hidden(gidx, 1, true);
                                     }
                                 }
                             }
@@ -1587,6 +1593,9 @@ fn run_offline_render(
         for (mi, mat) in composite_scene.materials.iter().enumerate() {
             let lower = mat.name.to_ascii_lowercase();
             if lower.contains("lightshaft") || lower.contains("windowlight") {
+                if let Some(f) = forced_hidden.get_mut(mi) {
+                    *f = true;
+                }
                 gpu_scene.set_slice_hidden(mi, 1, true);
             }
         }
@@ -1763,16 +1772,12 @@ fn run_offline_render(
                         }
                     }
                     for (li, mat) in mats.iter().enumerate() {
+                        let gidx = start + li;
                         let u = mat.to_uniform();
-                        let hidden = mat.diffuse[3] <= 0.001;
+                        let hidden = mat.diffuse[3] <= 0.001
+                            || forced_hidden.get(gidx).copied().unwrap_or(false);
                         let is_trans = mat.diffuse[3] < 0.98;
-                        gpu_scene.update_material_uniform(
-                            &ctx.queue,
-                            start + li,
-                            &u,
-                            hidden,
-                            is_trans,
-                        );
+                        gpu_scene.update_material_uniform(&ctx.queue, gidx, &u, hidden, is_trans);
                     }
                 }
             }
