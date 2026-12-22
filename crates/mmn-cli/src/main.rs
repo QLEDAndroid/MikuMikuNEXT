@@ -1887,6 +1887,7 @@ mod tests {
             vmd_eval_ms_avg: 0.1,
             fk_ik_ms_avg: 0.2,
             physics_ms_avg: 0.3,
+            max_frame_phys_ms: 0.5,
             render_ms_avg: 0.4,
             total_ms_avg: 1.0,
             total_ms_p95: 1.5,
