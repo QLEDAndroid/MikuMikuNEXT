@@ -1580,10 +1580,9 @@ fn run_offline_render(
                                             Some(fx_path_buf)
                                         } else if let (Some(dir), Some(rel_idx)) = (
                                             emm_dir,
-                                            fx_raw
-                                                .to_ascii_lowercase()
-                                                .find("\\fx\\")
-                                                .or_else(|| fx_raw.to_ascii_lowercase().find("/fx/")),
+                                            fx_raw.to_ascii_lowercase().find("\\fx\\").or_else(
+                                                || fx_raw.to_ascii_lowercase().find("/fx/"),
+                                            ),
                                         ) {
                                             let cand = dir.join(&fx_raw[rel_idx + 1..]);
                                             cand.is_file().then_some(cand)
