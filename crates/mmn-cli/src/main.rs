@@ -1371,6 +1371,11 @@ fn run_offline_render(
                         );
                         if let Some(sess) = &mut actor.phys_session {
                             sess.step_and_sync(&actor.skeleton, &mut actor.state, dt, 2);
+                            actor.skeleton.evaluate_after_physics_into(
+                                &poses,
+                                &actor.ik_chains,
+                                &mut actor.state,
+                            );
                         }
                     });
                 }
@@ -1386,6 +1391,11 @@ fn run_offline_render(
             );
             if let Some(sess) = &mut actor.phys_session {
                 sess.step_and_sync(&actor.skeleton, &mut actor.state, dt, 2);
+                actor.skeleton.evaluate_after_physics_into(
+                    &poses,
+                    &actor.ik_chains,
+                    &mut actor.state,
+                );
             }
         }
 
@@ -1633,6 +1643,7 @@ fn run_qa(
             let frame_dt = 1.0 / hz.max(1) as f32;
             let tj = Instant::now();
             sess.step_and_sync(&skeleton, &mut state, frame_dt, 2);
+            skeleton.evaluate_after_physics_into(&poses, &ik_chains, &mut state);
             jolt_step_ms_sum += tj.elapsed().as_secs_f64() * 1000.0;
             let tc = Instant::now();
             let (frame_stretch, frame_joint) = sess.locked_joint_max_stretch_detail();

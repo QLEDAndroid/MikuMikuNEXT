@@ -291,6 +291,28 @@ impl Skeleton {
         Ok(())
     }
 
+    /// Evaluates only `transform_after_physics` bones (and their IK/grant) after rigid-body sync.
+    pub fn evaluate_after_physics_into(
+        &self,
+        poses: &[BonePose],
+        chains: &[crate::ik::IkChain],
+        state: &mut SkeletonState,
+    ) {
+        if self.order_after_physics.is_empty()
+            || poses.len() != self.bones.len()
+            || state.world_matrices.len() != self.bones.len()
+        {
+            return;
+        }
+        if chains.is_empty() {
+            for &idx in &self.order_after_physics {
+                self.evaluate_single_bone(idx, poses, state);
+            }
+        } else {
+            self.eval_order_with_ik(&self.order_after_physics, true, poses, chains, state);
+        }
+    }
+
     fn eval_order_with_ik(
         &self,
         order: &[usize],

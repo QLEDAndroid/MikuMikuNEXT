@@ -269,6 +269,11 @@ impl App {
                             collision_steps,
                         );
                     }
+                    actor.skeleton.evaluate_after_physics_into(
+                        &actor.poses_buf,
+                        &actor.ik_chains,
+                        &mut actor.skeleton_state,
+                    );
                     return;
                 }
             }
