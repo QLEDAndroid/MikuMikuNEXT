@@ -66,15 +66,18 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
     }
-    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0045;
+    let slope = clamp(1.0 - max(dot(n, l), 0.0), 0.0, 1.0);
+    let bias = raycast.sky_color.w + slope * 0.0028;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, -t), dref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, -t), dref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, t), dref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, t), dref);
-    return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
+    for (var y = -1; y <= 1; y += 1) {
+        for (var x = -1; x <= 1; x += 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * t;
+            vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, dref);
+        }
+    }
+    return mix(1.0, vis * (1.0 / 9.0), clamp(raycast.params.y * 1.15, 0.0, 1.0));
 }
 
 fn boost_saturation(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
@@ -163,12 +166,15 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let spec_non_eye = select(select(spec_cloth, spec_tights, cls == 4), spec_hair, cls == 2);
     let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    // Light-gated cyan-white rim light around silhouette (disabled on eyes).
+    // Light-gated cyan-white rim light + subtle stage hemisphere IBL bounce (disabled on eyes).
+    let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let stage_fill = select(albedo * hemi_ibl * 0.14, vec3<f32>(0.0), cls == 5);
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
     let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
-    let rim = select(vec3<f32>(0.52, 0.98, 1.0) * rim_term * 0.38, vec3<f32>(0.0), cls == 5);
+    let rim = select(mix(vec3<f32>(0.52, 0.98, 1.0), raycast.sky_color.rgb, 0.30) * rim_term * 0.58, vec3<f32>(0.0), cls == 5);
 
-    let out_rgb = soft_rolloff((albedo * shade + spec + rim + sphere_add) * raycast.params.w);
+    // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
+    let out_rgb = max((albedo * shade + stage_fill + spec * 1.25 + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(out_rgb, alpha);
 }
 

@@ -66,15 +66,18 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
     }
-    let bias = raycast.sky_color.w + (1.0 - max(dot(n, l), 0.0)) * 0.0045;
+    let slope = clamp(1.0 - max(dot(n, l), 0.0), 0.0, 1.0);
+    let bias = raycast.sky_color.w + slope * 0.0028;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, -t), dref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, -t), dref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-t, t), dref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(t, t), dref);
-    return mix(1.0, vis * 0.25, clamp(raycast.params.y * 1.15, 0.0, 1.0));
+    for (var y = -1; y <= 1; y += 1) {
+        for (var x = -1; x <= 1; x += 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * t;
+            vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, dref);
+        }
+    }
+    return mix(1.0, vis * (1.0 / 9.0), clamp(raycast.params.y * 1.15, 0.0, 1.0));
 }
 
 fn arcade_tonemap(x: vec3<f32>) -> vec3<f32> {
@@ -175,7 +178,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         spec = max(material.specular_power.xyz, vec3<f32>(0.22)) * (pow(ndoth, sp) * 0.95 + fres * 0.25) * vis;
     }
 
-    let color = arcade_tonemap((diffuse + spec + rim + sphere_add) * raycast.params.w);
+    let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let stage_fill = select(albedo * hemi_ibl * 0.16, vec3<f32>(0.0), cls == 5);
+    // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
+    let color = max((diffuse + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(color, alpha);
 }
 

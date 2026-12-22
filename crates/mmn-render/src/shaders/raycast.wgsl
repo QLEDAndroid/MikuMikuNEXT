@@ -90,17 +90,19 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, normal: vec3<f32>, light_dir: vec3<f3
     }
 
     let slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0045;
+    let bias = raycast.sky_color.w + slope * 0.0028;
     let depth_ref = ndc.z - bias;
     let texel = raycast.ground_color.w;
 
-    // 4-tap PCF via textureSampleCompareLevel (valid in non-uniform control flow).
+    // 9-tap 3x3 PCF via textureSampleCompareLevel (valid in non-uniform control flow).
     var vis = 0.0;
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-texel, -texel), depth_ref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>( texel, -texel), depth_ref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(-texel,  texel), depth_ref);
-    vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>( texel,  texel), depth_ref);
-    return mix(1.0, vis * 0.25, clamp(raycast.params.y, 0.0, 1.0));
+    for (var y = -1; y <= 1; y += 1) {
+        for (var x = -1; x <= 1; x += 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            vis += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, depth_ref);
+        }
+    }
+    return mix(1.0, vis * (1.0 / 9.0), clamp(raycast.params.y, 0.0, 1.0));
 }
 
 fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
@@ -200,18 +202,20 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let sss_wrap = clamp((ndotl_raw + 0.35) / 1.35, 0.0, 1.0) * (1.0 - ndotl);
     let sss = albedo * vec3<f32>(1.0, 0.42, 0.28) * sss_wrap * 0.14 * (0.35 + 0.65 * shadow_vis);
 
-    // Hemisphere IBL ambient.
+    // 3-point stage hemisphere IBL ambient (cool sky overhead + warm-mauve stage bounce).
     let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let ibl_ambient = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, hemi_t);
-    let ambient = albedo * (ibl_ambient * 0.65 + material.ambient_env.rgb * 0.55);
+    let ambient = albedo * (ibl_ambient * 0.58 + material.ambient_env.rgb * 0.24);
 
-    // View-dependent rim light.
-    let rim_term = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.2) * (0.35 + 0.65 * max(dot(n, l), 0.0));
-    let rim = mix(vec3<f32>(0.78, 0.88, 1.0), albedo, 0.25) * rim_term * raycast.params.z;
+    // Light-gated view-dependent Fresnel rim reflection.
+    let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * shadow_vis;
+    let rim_term = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0) * rim_gate;
+    let rim_tint = mix(raycast.sky_color.rgb * 1.25, albedo, 0.22);
+    let rim = rim_tint * rim_term * raycast.params.z * 1.15;
 
-    let hdr = (diffuse_direct + specular_direct + sss + ambient + rim + sphere_add) * raycast.params.w;
-    let mapped = aces_tonemap(max(hdr, vec3<f32>(0.0)));
-    return vec4<f32>(mapped, alpha);
+    // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
+    let hdr = max((diffuse_direct + specular_direct + sss + ambient + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    return vec4<f32>(hdr, alpha);
 }
 
 @vertex

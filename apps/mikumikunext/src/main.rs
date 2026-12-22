@@ -50,6 +50,7 @@ struct GpuViewport {
     config: wgpu::SurfaceConfiguration,
     msaa_view: Option<wgpu::TextureView>,
     depth_view: wgpu::TextureView,
+    hdr_targets: mmn_render::HdrTargets,
     renderer: MmdRenderer,
     gpu_scene: GpuScene,
 }
@@ -330,6 +331,7 @@ impl ApplicationHandler for App {
             config.height,
             renderer.sample_count,
         );
+        let hdr_targets = renderer.create_hdr_targets(&ctx.device, config.width, config.height);
         self.camera.aspect = config.width as f32 / config.height.max(1) as f32;
         self.last_tick = Some(Instant::now());
         window.request_redraw();
@@ -341,6 +343,7 @@ impl ApplicationHandler for App {
             config,
             msaa_view,
             depth_view,
+            hdr_targets,
             renderer,
             gpu_scene,
         });
@@ -375,6 +378,9 @@ impl ApplicationHandler for App {
                     size.height,
                     vp.renderer.sample_count,
                 );
+                vp.hdr_targets =
+                    vp.renderer
+                        .create_hdr_targets(&vp.ctx.device, size.width, size.height);
                 self.camera.aspect = size.width as f32 / size.height as f32;
                 vp.window.request_redraw();
             }
@@ -506,6 +512,7 @@ impl ApplicationHandler for App {
                             &vp.depth_view,
                             &vp.gpu_scene,
                             &self.camera,
+                            Some(&vp.hdr_targets),
                         );
                         vp.ctx.queue.submit(Some(encoder.finish()));
                         frame.present();

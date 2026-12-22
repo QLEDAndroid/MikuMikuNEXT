@@ -14,6 +14,27 @@ use crate::shader_pack::{load_pack_wgsl_source, resolve_shader_pack_dir, ShaderP
 use crate::{RaycastSettings, ShaderMode};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct PostUniform {
+    params: [f32; 4],
+}
+
+/// Reusable offscreen HDR scene + half-res bloom ping-pong targets.
+pub struct HdrTargets {
+    pub width: u32,
+    pub height: u32,
+    pub hdr_view: wgpu::TextureView,
+    pub depth_view: wgpu::TextureView,
+    pub bloom_a_view: wgpu::TextureView,
+    pub bloom_b_view: wgpu::TextureView,
+    bright_bg: wgpu::BindGroup,
+    blur_h_bg: wgpu::BindGroup,
+    blur_v_bg: wgpu::BindGroup,
+    composite_bg: wgpu::BindGroup,
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -117,6 +138,13 @@ pub struct MmdRenderer {
     default_toon_view: wgpu::TextureView,
     default_black_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
+    post_bgl: wgpu::BindGroupLayout,
+    composite_bgl: wgpu::BindGroupLayout,
+    post_sampler: wgpu::Sampler,
+    bright_pipeline: wgpu::RenderPipeline,
+    blur_h_pipeline: wgpu::RenderPipeline,
+    blur_v_pipeline: wgpu::RenderPipeline,
+    composite_pipeline: wgpu::RenderPipeline,
     pub shader_mode: ShaderMode,
     pub controller_uniforms: ControllerUniforms,
     pub color_format: wgpu::TextureFormat,
@@ -444,9 +472,9 @@ impl MmdRenderer {
             "vs_main",
             "fs_main",
             vertex_layout.clone(),
-            color_format,
+            HDR_FORMAT,
             Some(wgpu::Face::Back),
-            sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
@@ -458,9 +486,9 @@ impl MmdRenderer {
             "vs_main",
             "fs_main",
             vertex_layout.clone(),
-            color_format,
+            HDR_FORMAT,
             None,
-            sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
@@ -472,9 +500,9 @@ impl MmdRenderer {
             "vs_main",
             "fs_main",
             vertex_layout.clone(),
-            color_format,
+            HDR_FORMAT,
             Some(wgpu::Face::Back),
-            sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             false,
         );
@@ -486,9 +514,9 @@ impl MmdRenderer {
             "vs_main",
             "fs_main",
             vertex_layout.clone(),
-            color_format,
+            HDR_FORMAT,
             None,
-            sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             false,
         );
@@ -500,9 +528,9 @@ impl MmdRenderer {
             "vs_edge",
             "fs_edge",
             vertex_layout,
-            color_format,
+            HDR_FORMAT,
             Some(wgpu::Face::Front),
-            sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
@@ -537,8 +565,8 @@ impl MmdRenderer {
                     controller_uniforms.rim_strength,
                     controller_uniforms.exposure,
                 ],
-                sky_color: [0.62, 0.72, 0.88, 0.0045],
-                ground_color: [0.24, 0.22, 0.26, 1.0 / shadow_res as f32],
+                sky_color: [0.58, 0.72, 0.96, 0.0018],
+                ground_color: [0.34, 0.24, 0.30, 1.0 / shadow_res as f32],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -594,6 +622,110 @@ impl MmdRenderer {
             ..Default::default()
         });
 
+        let post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mmn-post-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-post-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                tex_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let composite_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mmn-composite-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                tex_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(3),
+            ],
+        });
+
+        let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mmn-bloom-post-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/bloom_post.wgsl").into()),
+        });
+        let post_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mmn-post-layout"),
+            bind_group_layouts: &[&post_bgl],
+            push_constant_ranges: &[],
+        });
+        let composite_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mmn-composite-layout"),
+            bind_group_layouts: &[&composite_bgl],
+            push_constant_ranges: &[],
+        });
+        let bright_pipeline = create_fullscreen_pipeline(
+            device,
+            "mmn-bloom-bright",
+            &post_layout,
+            &post_shader,
+            "fs_bright_extract",
+            HDR_FORMAT,
+        );
+        let blur_h_pipeline = create_fullscreen_pipeline(
+            device,
+            "mmn-bloom-blur-h",
+            &post_layout,
+            &post_shader,
+            "fs_blur_h",
+            HDR_FORMAT,
+        );
+        let blur_v_pipeline = create_fullscreen_pipeline(
+            device,
+            "mmn-bloom-blur-v",
+            &post_layout,
+            &post_shader,
+            "fs_blur_v",
+            HDR_FORMAT,
+        );
+        let composite_pipeline = create_fullscreen_pipeline(
+            device,
+            "mmn-bloom-composite",
+            &composite_layout,
+            &post_shader,
+            "fs_composite",
+            color_format,
+        );
+
         Self {
             skin_pipeline,
             skin_bgl,
@@ -622,6 +754,13 @@ impl MmdRenderer {
             default_toon_view,
             default_black_view,
             sampler,
+            post_bgl,
+            composite_bgl,
+            post_sampler,
+            bright_pipeline,
+            blur_h_pipeline,
+            blur_v_pipeline,
+            composite_pipeline,
             shader_mode: ShaderMode::Toon,
             controller_uniforms,
             color_format,
@@ -721,9 +860,9 @@ impl MmdRenderer {
             vs_main,
             fs_main,
             vertex_layout.clone(),
-            self.color_format,
+            HDR_FORMAT,
             Some(wgpu::Face::Back),
-            self.sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
@@ -735,9 +874,9 @@ impl MmdRenderer {
             vs_main,
             fs_main,
             vertex_layout.clone(),
-            self.color_format,
+            HDR_FORMAT,
             None,
-            self.sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
@@ -749,9 +888,9 @@ impl MmdRenderer {
             vs_main,
             fs_main,
             vertex_layout.clone(),
-            self.color_format,
+            HDR_FORMAT,
             Some(wgpu::Face::Back),
-            self.sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             false,
         );
@@ -763,9 +902,9 @@ impl MmdRenderer {
             vs_main,
             fs_main,
             vertex_layout.clone(),
-            self.color_format,
+            HDR_FORMAT,
             None,
-            self.sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             false,
         );
@@ -777,9 +916,9 @@ impl MmdRenderer {
             vs_edge,
             fs_edge,
             vertex_layout,
-            self.color_format,
+            HDR_FORMAT,
             Some(wgpu::Face::Front),
-            self.sample_count,
+            1,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             true,
         );
@@ -979,6 +1118,177 @@ impl MmdRenderer {
         }
     }
 
+    pub fn create_hdr_targets(&self, device: &wgpu::Device, width: u32, height: u32) -> HdrTargets {
+        let w = width.max(1);
+        let h = height.max(1);
+        let bw = (w / 2).max(1);
+        let bh = (h / 2).max(1);
+        let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-hdr-color"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-hdr-depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let bloom_a_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-bloom-a"),
+            size: wgpu::Extent3d {
+                width: bw,
+                height: bh,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let bloom_b_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mmn-bloom-b"),
+            size: wgpu::Extent3d {
+                width: bw,
+                height: bh,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bloom_a_view = bloom_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bloom_b_view = bloom_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let bright_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-post-bright-buf"),
+            contents: bytemuck::bytes_of(&PostUniform {
+                params: [1.0 / w as f32, 1.0 / h as f32, 0.16, 0.88],
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let blur_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mmn-post-blur-buf"),
+            contents: bytemuck::bytes_of(&PostUniform {
+                params: [1.0 / bw as f32, 1.0 / bh as f32, 0.16, 0.88],
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bright_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-post-bright-bg"),
+            layout: &self.post_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: bright_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                },
+            ],
+        });
+        let blur_h_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-post-blur-h-bg"),
+            layout: &self.post_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: blur_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&bloom_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                },
+            ],
+        });
+        let blur_v_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-post-blur-v-bg"),
+            layout: &self.post_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: blur_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&bloom_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                },
+            ],
+        });
+        let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mmn-post-composite-bg"),
+            layout: &self.composite_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: bright_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&bloom_a_view),
+                },
+            ],
+        });
+
+        HdrTargets {
+            width: w,
+            height: h,
+            hdr_view,
+            depth_view,
+            bloom_a_view,
+            bloom_b_view,
+            bright_bg,
+            blur_h_bg,
+            blur_v_bg,
+            composite_bg,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn encode_scene_passes(
         &self,
@@ -989,6 +1299,7 @@ impl MmdRenderer {
         depth_view: &wgpu::TextureView,
         scene: &GpuScene,
         camera: &OrbitCamera,
+        hdr_targets: Option<&HdrTargets>,
     ) {
         let eye = camera.eye_position();
         let light_dir = Vec3::new(-0.5, -1.0, 0.5).normalize();
@@ -1010,14 +1321,16 @@ impl MmdRenderer {
             cpass.dispatch_workgroups(scene.vertex_count.div_ceil(64), 1, 1);
         }
 
-        let is_raycast = self.shader_mode == ShaderMode::Raycast;
+        let is_raycast = self.shader_mode == ShaderMode::Raycast && hdr_targets.is_some();
         if is_raycast {
-            let target = camera.target;
-            let radius = (camera.distance * 0.65).clamp(12.0, 48.0);
-            let light_pos = target - light_dir * (radius * 1.6);
-            let light_view = glam::Mat4::look_at_lh(light_pos, target, Vec3::Y);
+            let shadow_center =
+                Vec3::new(camera.target.x, camera.target.y.clamp(8.0, 14.0), camera.target.z);
+            let half_xz = 14.0;
+            let half_y = 14.0;
+            let light_pos = shadow_center - light_dir * 30.0;
+            let light_view = glam::Mat4::look_at_lh(light_pos, shadow_center, Vec3::Y);
             let light_proj =
-                glam::Mat4::orthographic_lh(-radius, radius, -radius, radius, 0.5, radius * 4.0);
+                glam::Mat4::orthographic_lh(-half_xz, half_xz, -half_y, half_y, 2.0, 64.0);
             let light_vp = light_proj * light_view;
             let cu = self.controller_uniforms;
             let ray_uniform = RaycastUniform {
@@ -1028,8 +1341,8 @@ impl MmdRenderer {
                     cu.rim_strength,
                     cu.exposure,
                 ],
-                sky_color: [0.62, 0.72, 0.88, 0.0045],
-                ground_color: [0.24, 0.22, 0.26, 1.0 / self.shadow_res as f32],
+                sky_color: [0.58, 0.72, 0.96, 0.0018],
+                ground_color: [0.34, 0.24, 0.30, 1.0 / self.shadow_res as f32],
             };
             queue.write_buffer(&self.raycast_buf, 0, bytemuck::bytes_of(&ray_uniform));
 
@@ -1066,9 +1379,12 @@ impl MmdRenderer {
             }
         }
 
-        let (attachment_view, resolve_target) = match msaa_view {
-            Some(msaa) if self.sample_count > 1 => (msaa, Some(color_view)),
-            _ => (color_view, None),
+        let (attachment_view, resolve_target, pass_depth_view) = match (is_raycast, hdr_targets) {
+            (true, Some(hdr)) => (&hdr.hdr_view, None, &hdr.depth_view),
+            _ => match msaa_view {
+                Some(msaa) if self.sample_count > 1 => (msaa, Some(color_view), depth_view),
+                _ => (color_view, None, depth_view),
+            },
         };
 
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1092,7 +1408,7 @@ impl MmdRenderer {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
+                view: pass_depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -1171,6 +1487,40 @@ impl MmdRenderer {
                 );
             }
         }
+        drop(rpass);
+
+        if is_raycast {
+            if let Some(hdr) = hdr_targets {
+                encode_fullscreen_pass(
+                    encoder,
+                    "mmn-bloom-bright-pass",
+                    &hdr.bloom_a_view,
+                    &self.bright_pipeline,
+                    &hdr.bright_bg,
+                );
+                encode_fullscreen_pass(
+                    encoder,
+                    "mmn-bloom-blur-h-pass",
+                    &hdr.bloom_b_view,
+                    &self.blur_h_pipeline,
+                    &hdr.blur_h_bg,
+                );
+                encode_fullscreen_pass(
+                    encoder,
+                    "mmn-bloom-blur-v-pass",
+                    &hdr.bloom_a_view,
+                    &self.blur_v_pipeline,
+                    &hdr.blur_v_bg,
+                );
+                encode_fullscreen_pass(
+                    encoder,
+                    "mmn-bloom-composite-pass",
+                    color_view,
+                    &self.composite_pipeline,
+                    &hdr.composite_bg,
+                );
+            }
+        }
     }
 
     pub fn render_to_image(
@@ -1245,6 +1595,8 @@ impl MmdRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mmn-headless-encoder"),
             });
+        let hdr_targets = (self.shader_mode == ShaderMode::Raycast)
+            .then(|| self.create_hdr_targets(&ctx.device, width, height));
         self.encode_scene_passes(
             &ctx.queue,
             &mut encoder,
@@ -1253,6 +1605,7 @@ impl MmdRenderer {
             &depth_view,
             scene,
             camera,
+            hdr_targets.as_ref(),
         );
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -1307,6 +1660,75 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
         },
         count: None,
     }
+}
+
+fn create_fullscreen_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    fs_entry: &str,
+    color_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_fullscreen"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs_entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn encode_fullscreen_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    target_view: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    bind_group: &wgpu::BindGroup,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

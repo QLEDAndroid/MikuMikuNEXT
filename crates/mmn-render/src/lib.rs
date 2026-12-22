@@ -28,7 +28,7 @@ pub use mme_adapter::{
     MmeAdapterError,
 };
 pub use pollster;
-pub use renderer::{GpuScene, MmdRenderer};
+pub use renderer::{GpuScene, HdrTargets, MmdRenderer};
 pub use scene::{partition_material_draws, BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
 pub use shader_pack::{
     load_pack_wgsl_source, resolve_shader_pack_dir, validate_shader_pack_dir, validate_wgsl_source,
