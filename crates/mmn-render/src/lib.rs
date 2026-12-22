@@ -23,7 +23,8 @@ pub use context::{RenderContext, RenderError};
 pub use glam;
 pub use image;
 pub use mme_adapter::{
-    bind_controller_morphs, classify_material_name, extract_fx_params, ControllerUniforms,
+    bind_controller_morphs, classify_material_name, extract_fx_params, is_placeholder_fx_tex,
+    ControllerUniforms,
     EmdDocument, EmmDocument, FxExtractedParams, FxFormat, MaterialOverride, MaterialSidecar,
     MmeAdapterError, SceneSettings,
 };

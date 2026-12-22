@@ -149,30 +149,31 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cloth_shadow = select(vec3<f32>(0.38, 0.42, 0.58), vec3<f32>(0.36, 0.44, 0.58), cls == 2);
     let shadow_tint = select(cloth_shadow, vec3<f32>(0.68, 0.54, 0.52), cls == 1);
     let lit_tint = select(vec3<f32>(0.70, 0.72, 0.75), vec3<f32>(0.76, 0.71, 0.68), cls == 1);
-    let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
+    let skin_chin_wrap = select(vec3<f32>(0.0), vec3<f32>(0.07, 0.03, 0.025) * smoothstep(0.60, 0.0, max(ndotl_raw, 0.0)), cls == 1);
+    let shade = select(mix(shadow_tint, lit_tint, cel) - skin_chin_wrap, vec3<f32>(1.0), cls == 5);
 
-    // Specular: satin sheen on tights/stockings, crisp glint on metal, Kajiya-Kay ring on hair, pinpoint on eyes.
-    let spec_cut = smoothstep(0.86, 0.875, ndoth) * cel;
-    let spec_strength = select(0.50, 0.90, cls == 6);
+    // Soft satin sheen on boots/sleeves/shirt (no hard white chrome stripe), curved Kajiya-Kay hair ring, corneal glint.
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
-    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.55;
-    let spec_cloth = vec3<f32>(1.0, 0.98, 0.94) * spec_cut * spec_strength;
-    let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.35) * pow(ndoth, 18.0) * 0.22 * vis;
-    let spec_hair = mix(albedo, vec3<f32>(0.88, 0.98, 1.0), 0.65) * angel_ring;
+    let angel_ring = pow(sin_th, 20.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.58;
+    let spec_cloth = mix(albedo, vec3<f32>(0.96, 0.96, 0.98), 0.32) * pow(ndoth, select(14.0, 22.0, cls == 6)) * select(0.14, 0.36, cls == 6) * vis;
+    let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.28) * pow(ndoth, 14.0) * 0.14 * vis;
+    let spec_hair = mix(albedo, vec3<f32>(0.88, 0.98, 1.0), 0.60) * angel_ring;
     let spec_non_eye = select(select(spec_cloth, spec_tights, cls == 4), spec_hair, cls == 2);
     let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    // Light-gated cool cyan rim strip + subtle stage hemisphere IBL bounce (disabled on eyes).
-    let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let stage_fill = select(albedo * hemi_ibl * 0.14, vec3<f32>(0.0), cls == 5);
+    // Procedural HDR studio/stage IBL (cool overhead softbox + warm floor bounce + crisp rim).
+    let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let softbox = pow(max(dot(n, safe_norm(vec3<f32>(0.20, 0.92, -0.34))), 0.0), 4.0) * vec3<f32>(0.22, 0.25, 0.30);
+    let hemi_ibl = mix(raycast.ground_color.rgb * 1.05, raycast.sky_color.rgb * 1.12, hemi_t) + softbox;
+    let stage_fill = select(albedo * hemi_ibl * 0.16, vec3<f32>(0.0), cls == 5);
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
-    let rim_mask = smoothstep(0.66, 0.69, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
-    let rim = select(mix(vec3<f32>(0.55, 0.88, 1.0), raycast.sky_color.rgb, 0.35) * rim_mask * 0.52, vec3<f32>(0.0), cls == 5);
+    let rim_mask = smoothstep(0.62, 0.72, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
+    let rim = select(mix(vec3<f32>(0.55, 0.88, 1.0), raycast.sky_color.rgb, 0.35) * rim_mask * 0.46, vec3<f32>(0.0), cls == 5);
 
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
-    let lit = max((albedo * shade + stage_fill + spec * 1.25 + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    let lit = max((albedo * shade + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(lit, alpha);
 }
 

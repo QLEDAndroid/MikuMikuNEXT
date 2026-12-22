@@ -204,9 +204,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let sss_wrap = clamp((ndotl_raw + 0.35) / 1.35, 0.0, 1.0) * (1.0 - ndotl);
     let sss = albedo * vec3<f32>(1.0, 0.42, 0.28) * sss_wrap * 0.14 * (0.35 + 0.65 * shadow_vis);
 
-    // 3-point stage hemisphere IBL ambient (cool sky overhead + warm-mauve stage bounce).
+    // Procedural HDR studio/stage IBL ambient (cool sky softbox + warm-mauve stage bounce).
     let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    let ibl_ambient = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, hemi_t);
+    let softbox = pow(max(dot(n, safe_normalize(vec3<f32>(0.22, 0.90, -0.36))), 0.0), 4.0) * vec3<f32>(0.24, 0.26, 0.30);
+    let ibl_ambient = mix(raycast.ground_color.rgb * 1.05, raycast.sky_color.rgb * 1.12, hemi_t) + softbox;
     let ambient = albedo * (ibl_ambient * 0.58 + material.ambient_env.rgb * 0.24);
 
     // Light-gated view-dependent Fresnel rim reflection.

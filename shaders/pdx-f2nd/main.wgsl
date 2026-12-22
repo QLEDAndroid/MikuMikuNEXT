@@ -161,8 +161,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let spec_non_eye = select(select(spec_base, tights_sheen, cls == 4), hair_sheen, cls == 2);
     let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let stage_fill = select(albedo * hemi_ibl * 0.18, vec3<f32>(0.0), cls == 5);
+    let softbox = pow(max(dot(n, safe_norm(vec3<f32>(0.24, 0.88, -0.40))), 0.0), 4.0) * vec3<f32>(0.24, 0.24, 0.28);
+    let hemi_ibl = mix(raycast.ground_color.rgb * 1.08, raycast.sky_color.rgb * 1.12, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) + softbox;
+    let stage_fill = select(albedo * hemi_ibl * 0.20, vec3<f32>(0.0), cls == 5);
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
     let out_rgb = max((lit + stage_fill + rim + spec + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(out_rgb, alpha);

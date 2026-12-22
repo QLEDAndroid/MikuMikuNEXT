@@ -273,7 +273,7 @@ pub fn extract_fx_params(src: &str) -> FxExtractedParams {
     // Detect community shader format from declarative keys.
     out.format = detect_fx_format(&out.defines, &out.floats, &out.float3s);
 
-    // Ray-MMD 2.0 mappings.
+    // Ray-MMD 2.0 mappings (skipping generic missing placeholders via caller check).
     if let Some(v) = non_empty_define(&out.defines, "ALBEDO_MAP_FILE") {
         out.albedo_map = Some(PathBuf::from(normalize_fx_path(v)));
     }
@@ -288,6 +288,16 @@ pub fn extract_fx_params(src: &str) -> FxExtractedParams {
     }
     if let Some(v) = non_empty_define(&out.defines, "EMISSIVE_MAP_FILE") {
         out.emissive_map = Some(PathBuf::from(normalize_fx_path(v)));
+    }
+    if let Some(val) = parse_define_f32(&out.defines, "SMOOTHNESS_MAP_VALUE") {
+        out.floats
+            .entry("SMOOTHNESS_MAP_VALUE".to_string())
+            .or_insert(val);
+    }
+    if let Some(val) = parse_define_f32(&out.defines, "METALNESS_MAP_VALUE") {
+        out.floats
+            .entry("METALNESS_MAP_VALUE".to_string())
+            .or_insert(val);
     }
 
     // AlternativeFull mappings.
@@ -754,6 +764,23 @@ fn non_empty_define<'a>(defines: &'a BTreeMap<String, String>, key: &str) -> Opt
         .get(key)
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+}
+
+/// Returns `true` for generic Ray-MMD placeholder texture filenames when absent on disk.
+pub fn is_placeholder_fx_tex(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "albedo.png"
+            | "normal.png"
+            | "smoothness.png"
+            | "metalness.png"
+            | "specular.png"
+            | "emissive.png"
+            | "null.png"
+    )
 }
 
 fn parse_define_f32(defines: &BTreeMap<String, String>, key: &str) -> Option<f32> {

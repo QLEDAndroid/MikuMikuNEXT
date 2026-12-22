@@ -435,6 +435,8 @@ bool mmn_jolt_world_add_joint_6dof(
         }
     }
 
+    float mid_euler[3] = { 0.0f, 0.0f, 0.0f };
+    bool has_asymmetric = false;
     for (int i = 0; i < 3; ++i) {
         const auto axis = static_cast<EAxis>(EAxis::RotationX + i);
         float lo = std::clamp(desc->rotation_min[i], -JPH::JPH_PI, JPH::JPH_PI);
@@ -457,7 +459,15 @@ bool mmn_jolt_world_add_joint_6dof(
             );
             settings.SetLimitedAxis(axis, -lim, lim);
         } else {
-            settings.SetLimitedAxis(axis, lo, hi);
+            const float mid = 0.5f * (lo + hi);
+            const float half = 0.5f * (hi - lo);
+            if (std::abs(mid) > 1e-4f) {
+                mid_euler[i] = mid;
+                has_asymmetric = true;
+                settings.SetLimitedAxis(axis, -half, half);
+            } else {
+                settings.SetLimitedAxis(axis, lo, hi);
+            }
         }
         if (desc->rotation_spring[i] > 0.0f) {
             // Keep PMX angular restoring springs soft and well-damped relative to gravity
@@ -473,6 +483,16 @@ bool mmn_jolt_world_add_joint_6dof(
             ms.SetTorqueLimit(0.65f);
             settings.mMotorSettings[axis] = ms;
         }
+    }
+
+    JPH::Quat q_mid = JPH::Quat::sIdentity();
+    if (has_asymmetric) {
+        // Rotate Body 2's swing reference frame to (rmin + rmax) / 2 so Jolt's pyramid
+        // swing cone centers accurately on asymmetric PMX skirt/hem limits.
+        q_mid = JPH::Quat::sEulerAngles(JPH::Vec3(mid_euler[0], mid_euler[1], mid_euler[2]));
+        const JPH::Quat frame2 = rot * q_mid;
+        settings.mAxisX2 = frame2 * JPH::Vec3::sAxisX();
+        settings.mAxisY2 = frame2 * JPH::Vec3::sAxisY();
     }
 
     JPH::Ref<JPH::TwoBodyConstraint> constraint;
@@ -506,7 +526,8 @@ bool mmn_jolt_world_add_joint_6dof(
             );
         }
     }
-    six_dof->SetTargetOrientationCS(JPH::Quat::sIdentity());
+    // Keep motor target at the true rest pose (undoing q_mid shift on Body 2's frame).
+    six_dof->SetTargetOrientationCS(has_asymmetric ? q_mid.Conjugated() : JPH::Quat::sIdentity());
 
     world->physics_system.AddConstraint(constraint);
     return true;

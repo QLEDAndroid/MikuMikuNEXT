@@ -491,13 +491,47 @@ fn main() -> Result<()> {
                         .map_or_else(|| PathBuf::from(rel_fx), |d| d.join(rel_fx));
                     if let Ok(src) = std::fs::read_to_string(&fx_path) {
                         let params = mmn_render::extract_fx_params(&src);
-                        let ov = MaterialOverride {
-                            albedo_tex: params.albedo_map.map(|p| p.to_string_lossy().to_string()),
-                            normal_tex: params.normal_map.map(|p| p.to_string_lossy().to_string()),
-                            visible: vis.filter(|&v| !v),
-                            ..Default::default()
+                        let fx_dir = fx_path.parent();
+                        let keep_tex = |p: &std::path::Path| {
+                            if !mmn_render::is_placeholder_fx_tex(p) {
+                                return true;
+                            }
+                            fx_dir.is_some_and(|d| d.join(p).is_file())
                         };
-                        sidecar.materials.insert(mat.name_local.clone(), ov);
+                        let albedo_tex = params
+                            .albedo_map
+                            .filter(|p| keep_tex(p))
+                            .map(|p| p.to_string_lossy().to_string());
+                        let normal_tex = params
+                            .normal_map
+                            .filter(|p| keep_tex(p))
+                            .map(|p| p.to_string_lossy().to_string());
+                        let roughness = params
+                            .floats
+                            .get("SMOOTHNESS_MAP_VALUE")
+                            .map(|s| (1.0 - s.clamp(0.0, 1.0)).clamp(0.04, 1.0));
+                        let metalness = params
+                            .floats
+                            .get("METALNESS_MAP_VALUE")
+                            .map(|m| m.clamp(0.0, 1.0));
+                        let normal_scale = params.normal_scale;
+                        if albedo_tex.is_some()
+                            || normal_tex.is_some()
+                            || roughness.is_some()
+                            || metalness.is_some()
+                            || normal_scale.is_some()
+                        {
+                            let ov = MaterialOverride {
+                                albedo_tex,
+                                normal_tex,
+                                roughness,
+                                metalness,
+                                normal_scale,
+                                visible: vis.filter(|&v| !v),
+                                ..Default::default()
+                            };
+                            sidecar.materials.insert(mat.name_local.clone(), ov);
+                        }
                     }
                 }
             }

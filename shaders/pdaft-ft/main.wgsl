@@ -179,8 +179,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         spec = max(material.specular_power.xyz, vec3<f32>(0.22)) * (pow(ndoth, sp) * 0.95 + fres * 0.25) * vis;
     }
 
-    let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let stage_fill = select(albedo * hemi_ibl * 0.16, vec3<f32>(0.0), cls == 5);
+    // Procedural HDR studio/stage IBL (cool overhead softbox + warm floor bounce).
+    let softbox = pow(max(dot(n, safe_norm(vec3<f32>(0.22, 0.90, -0.36))), 0.0), 4.0) * vec3<f32>(0.24, 0.26, 0.30);
+    let hemi_ibl = mix(raycast.ground_color.rgb * 1.06, raycast.sky_color.rgb * 1.12, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) + softbox;
+    let stage_fill = select(albedo * hemi_ibl * 0.18, vec3<f32>(0.0), cls == 5);
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
     let color = max((diffuse + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(color, alpha);

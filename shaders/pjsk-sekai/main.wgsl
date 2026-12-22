@@ -167,9 +167,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let spec_non_eye = select(select(spec_cloth, spec_tights, cls == 4), spec_hair, cls == 2);
     let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
-    // Light-gated cyan-white rim light + subtle stage hemisphere IBL bounce (disabled on eyes).
-    let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let stage_fill = select(albedo * hemi_ibl * 0.14, vec3<f32>(0.0), cls == 5);
+    // Light-gated cyan-white rim light + procedural HDR studio/stage IBL bounce (disabled on eyes).
+    let softbox = pow(max(dot(n, safe_norm(vec3<f32>(0.22, 0.90, -0.36))), 0.0), 4.0) * vec3<f32>(0.22, 0.25, 0.30);
+    let hemi_ibl = mix(raycast.ground_color.rgb * 1.05, raycast.sky_color.rgb * 1.12, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) + softbox;
+    let stage_fill = select(albedo * hemi_ibl * 0.16, vec3<f32>(0.0), cls == 5);
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
     let ndotv_inv = clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0);
     let rim_default = smoothstep(0.50, 0.66, ndotv_inv) * rim_gate * 0.52;
