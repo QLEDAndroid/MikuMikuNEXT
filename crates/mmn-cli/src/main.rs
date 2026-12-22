@@ -16,7 +16,7 @@ use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{bake_physics_to_vmd, BakeConfig, PhysicsBackend, PmxPhysicsSession};
 use mmn_render::{
     wgpu, EmdDocument, MaterialOverride, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext,
-    RenderScene, SceneSettings,
+    RenderScene, SceneSettings, VmdCameraTrack,
 };
 use serde::Serialize;
 
@@ -1163,15 +1163,14 @@ fn run_offline_render(
         (HashMap::new(), HashMap::new(), 0)
     };
 
-    let mut cam_keys: Vec<vmd::VmdCameraFrame> = if let Some(cpath) = camera_path {
+    let camera_track = if let Some(cpath) = camera_path {
         let cbytes = std::fs::read(cpath)
             .with_context(|| format!("failed to read camera VMD: {}", cpath.display()))?;
         let cmodel = vmd::parse(&cbytes, &Limits::default())?;
-        cmodel.camera_frames
+        VmdCameraTrack::from_frames(cmodel.camera_frames)
     } else {
-        Vec::new()
+        VmdCameraTrack::default()
     };
-    cam_keys.sort_by_key(|k| k.frame);
 
     let total_frames = frames_opt.unwrap_or_else(|| {
         if motion_path.is_some() {
@@ -1294,22 +1293,9 @@ fn run_offline_render(
         }
         gpu_scene.update_pose(&ctx.queue, &render_scene);
 
-        let camera = if !cam_keys.is_empty() {
-            let pos = cam_keys.partition_point(|k| k.frame <= vmd_frame);
-            let k = if pos == 0 {
-                &cam_keys[0]
-            } else {
-                &cam_keys[pos.saturating_sub(1)]
-            };
-            OrbitCamera {
-                target: Vec3::from_array(k.position),
-                distance: k.distance.abs().max(1.0),
-                yaw: k.rotation[1],
-                pitch: k.rotation[0].clamp(-1.45, 1.45),
-                fov_y_radians: (k.fov as f32).clamp(10.0, 120.0).to_radians(),
-                aspect,
-                ..default_cam
-            }
+        let vmd_frame_f = frame_idx as f32 * (30.0 / fps as f32);
+        let camera = if !camera_track.is_empty() {
+            camera_track.sample(vmd_frame_f, aspect, default_cam)
         } else {
             default_cam
         };

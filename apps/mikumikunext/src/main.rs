@@ -1,6 +1,9 @@
+mod audio;
 mod lookdev;
 
+use audio::AudioPlayer;
 use lookdev::LookDevPanel;
+use mmn_render::VmdCameraTrack;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +35,15 @@ struct Args {
     /// Optional VMD motion path for live playback
     #[arg(long)]
     motion: Option<PathBuf>,
+    /// Optional VMD camera path for live playback (toggle with `C` key)
+    #[arg(long)]
+    camera: Option<PathBuf>,
+    /// Optional synced audio file (`.wav`, `.mp3`, `.ogg`)
+    #[arg(long)]
+    audio: Option<PathBuf>,
+    /// Optional stage PMX/PMD model path appended as static environment
+    #[arg(long)]
+    stage: Option<PathBuf>,
     /// Physics backend: `bullet` (default, stock-MMD parity), `jolt`, or `false`
     #[arg(long, default_value = "bullet")]
     physics: String,
@@ -104,6 +116,9 @@ struct App {
     last_phys_ms: f32,
     camera: OrbitCamera,
     default_camera: OrbitCamera,
+    camera_track: VmdCameraTrack,
+    use_vmd_camera: bool,
+    audio_player: Option<AudioPlayer>,
     viewport: Option<GpuViewport>,
     rmb_down: bool,
     mmb_down: bool,
@@ -116,6 +131,8 @@ impl App {
     fn new(
         loaded: LoadedModel,
         motion: Option<IndexedMotion>,
+        camera_track: VmdCameraTrack,
+        audio_player: Option<AudioPlayer>,
         physics_enabled: bool,
         shader_spec: String,
         scene_path: PathBuf,
@@ -154,6 +171,9 @@ impl App {
             last_phys_ms: 0.0,
             camera,
             default_camera: camera,
+            use_vmd_camera: !camera_track.is_empty(),
+            camera_track,
+            audio_player,
             viewport: None,
             rmb_down: false,
             mmb_down: false,
@@ -248,6 +268,12 @@ impl App {
 
         self.scene.update_skeleton(&self.skeleton_state);
 
+        if self.use_vmd_camera && !self.camera_track.is_empty() {
+            self.camera =
+                self.camera_track
+                    .sample(self.current_frame, self.camera.aspect, self.default_camera);
+        }
+
         let has_morphs = self
             .motion
             .as_ref()
@@ -264,6 +290,9 @@ impl App {
 
     fn reset_to_frame_zero(&mut self) {
         self.current_frame = 0.0;
+        if let Some(audio) = &self.audio_player {
+            audio.restart(self.playing);
+        }
         if let Some(skeleton) = &self.skeleton {
             if let Some(m) = &self.motion {
                 sample_indexed_bones(&m.bone_tracks, 0.0, &mut self.poses_buf);
@@ -282,6 +311,12 @@ impl App {
                 sess.reset_to_pose(&self.skeleton_state);
             }
             self.scene.update_skeleton(&self.skeleton_state);
+
+        if self.use_vmd_camera && !self.camera_track.is_empty() {
+            self.camera =
+                self.camera_track
+                    .sample(self.current_frame, self.camera.aspect, self.default_camera);
+        }
             if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
                 self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
             }
@@ -483,8 +518,22 @@ impl ApplicationHandler for App {
                         }
                         PhysicalKey::Code(KeyCode::Space) => {
                             self.playing = !self.playing;
+                            if let Some(audio) = &self.audio_player {
+                                audio.set_playing(self.playing);
+                            }
                             self.last_tick = Some(Instant::now());
                             self.update_window_title();
+                        }
+                        PhysicalKey::Code(KeyCode::KeyC) => {
+                            if !self.camera_track.is_empty() {
+                                self.use_vmd_camera = !self.use_vmd_camera;
+                                if !self.use_vmd_camera {
+                                    let aspect = self.camera.aspect;
+                                    self.camera = self.default_camera;
+                                    self.camera.aspect = aspect;
+                                }
+                                self.update_window_title();
+                            }
                         }
                         PhysicalKey::Code(KeyCode::KeyP) => {
                             self.physics_enabled = !self.physics_enabled;
@@ -1032,11 +1081,30 @@ fn main() -> Result<()> {
             .map(|p| p.with_extension("mmnmat"))
             .unwrap_or_else(|| PathBuf::from("materials.mmnmat"))
     });
+    if let Some(stage_path) = &args.stage {
+        if let Ok(stage_loaded) = load_model(Some(stage_path.as_path()), None) {
+            loaded.scene.append_scene(&stage_loaded.scene);
+        }
+    }
+    let camera_track = if let Some(cam_path) = &args.camera {
+        let bytes = std::fs::read(cam_path)
+            .with_context(|| format!("failed to read camera VMD: {}", cam_path.display()))?;
+        let parsed = vmd::parse(&bytes, &Limits::default())?;
+        VmdCameraTrack::from_frames(parsed.camera_frames)
+    } else {
+        VmdCameraTrack::default()
+    };
     let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
+    let audio_player = args
+        .audio
+        .as_deref()
+        .and_then(|p| AudioPlayer::load(p, motion.is_some()));
     let event_loop = EventLoop::new()?;
     let mut app = App::new(
         loaded,
         motion,
+        camera_track,
+        audio_player,
         phys_backend.is_some(),
         effective_shader,
         scene_out_path,

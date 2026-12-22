@@ -18,7 +18,7 @@ use mmn_formats::pmd::PmdModel;
 use mmn_formats::pmx::PmxModel;
 use serde::{Deserialize, Serialize};
 
-pub use camera::OrbitCamera;
+pub use camera::{OrbitCamera, VmdCameraTrack};
 pub use context::{RenderContext, RenderError};
 pub use glam;
 pub use image;
@@ -29,7 +29,9 @@ pub use mme_adapter::{
 };
 pub use pollster;
 pub use renderer::{GpuScene, HdrTargets, MmdRenderer};
-pub use scene::{partition_material_draws, BaseVertex, RenderMaterial, RenderScene, SkinnedVertex};
+pub use scene::{
+    partition_material_draws, BaseVertex, RenderMaterial, RenderScene, SceneSlice, SkinnedVertex,
+};
 pub use shader_pack::{
     load_pack_wgsl_source, resolve_shader_pack_dir, validate_shader_pack_dir, validate_wgsl_source,
     MaterialClass, MmnMaterial, ShaderPackError, ShaderPackManifest, ShaderPackRegistry,

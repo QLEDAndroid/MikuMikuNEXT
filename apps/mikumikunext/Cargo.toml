@@ -15,5 +15,6 @@ mmn-core.workspace = true
 mmn-formats.workspace = true
 mmn-physics.workspace = true
 mmn-render.workspace = true
+rodio = { version = "0.20", default-features = false, features = ["wav", "mp3", "vorbis"] }
 tracing-subscriber.workspace = true
 winit = "0.30"

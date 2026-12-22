@@ -116,6 +116,17 @@ impl RenderMaterial {
     }
 }
 
+/// Offsets locating a sub-scene appended into a composite [`RenderScene`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SceneSlice {
+    pub vertex_offset: usize,
+    pub vertex_count: usize,
+    pub bone_offset: usize,
+    pub bone_count: usize,
+    pub material_offset: usize,
+    pub material_count: usize,
+}
+
 /// CPU-side renderable scene bridged from `mmn_formats::pmx::PmxModel` and `mmn_core::SkeletonState`.
 #[derive(Debug, Clone)]
 pub struct RenderScene {
@@ -675,6 +686,58 @@ fn accumulate_morph_recursive(
             }
         }
         _ => {}
+    }
+}
+
+/// Appends `other` into `self` with shifted vertex/index/bone offsets for multi-model + stage rendering.
+impl RenderScene {
+    pub fn empty() -> Self {
+        Self {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            materials: Vec::new(),
+            bone_matrices: Vec::new(),
+            morph_deltas: Vec::new(),
+            bounds_min: Vec3::splat(f32::INFINITY),
+            bounds_max: Vec3::splat(f32::NEG_INFINITY),
+        }
+    }
+
+    pub fn append_scene(&mut self, other: &RenderScene) -> SceneSlice {
+        let vertex_offset = self.vertices.len();
+        let index_offset = self.indices.len() as u32;
+        let bone_offset = self.bone_matrices.len();
+        let material_offset = self.materials.len();
+
+        for mut v in other.vertices.iter().copied() {
+            for j in &mut v.joints {
+                *j = j.saturating_add(bone_offset as u32);
+            }
+            self.vertices.push(v);
+        }
+        for &idx in &other.indices {
+            self.indices.push(idx.saturating_add(vertex_offset as u32));
+        }
+        for mut m in other.materials.iter().cloned() {
+            m.index_offset = m.index_offset.saturating_add(index_offset);
+            self.materials.push(m);
+        }
+        self.bone_matrices.extend_from_slice(&other.bone_matrices);
+        self.morph_deltas.extend_from_slice(&other.morph_deltas);
+        if other.bounds_min.is_finite() {
+            self.bounds_min = self.bounds_min.min(other.bounds_min);
+        }
+        if other.bounds_max.is_finite() {
+            self.bounds_max = self.bounds_max.max(other.bounds_max);
+        }
+        SceneSlice {
+            vertex_offset,
+            vertex_count: other.vertices.len(),
+            bone_offset,
+            bone_count: other.bone_matrices.len(),
+            material_offset,
+            material_count: other.materials.len(),
+        }
     }
 }
 

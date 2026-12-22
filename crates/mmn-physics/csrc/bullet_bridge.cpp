@@ -237,6 +237,23 @@ int32_t mmn_bullet_world_add_body(MmnBulletWorld *world, const MmnBulletBodyDesc
     body->setActivationState(DISABLE_DEACTIVATION);
     if (!is_dynamic) {
         body->setCollisionFlags(body->getCollisionFlags() | btCollisionObject::CF_KINEMATIC_OBJECT);
+    } else {
+        // Enable CCD on thin fast-moving hair/cloth bodies to prevent tunneling.
+        float min_dim = std::max(desc->size[0], 1e-4f);
+        if (desc->shape_type == MMN_BT_SHAPE_BOX) {
+            min_dim = std::min({
+                std::max(desc->size[0], 1e-4f),
+                std::max(desc->size[1], 1e-4f),
+                std::max(desc->size[2], 1e-4f),
+            });
+        } else if (desc->shape_type == MMN_BT_SHAPE_CAPSULE) {
+            min_dim = std::min(std::max(desc->size[0], 1e-4f), std::max(desc->size[1], 1e-4f));
+        }
+        if (min_dim < 0.8f) {
+            const float thresh = std::max(min_dim * 0.5f, 0.05f);
+            body->setCcdMotionThreshold(thresh);
+            body->setCcdSweptSphereRadius(thresh * 0.5f);
+        }
     }
     body->setSleepingThresholds(0.0f, 0.0f);
 
