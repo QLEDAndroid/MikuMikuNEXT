@@ -1585,3 +1585,97 @@ fn zero_locked_spring_limits_tighter_for_high_stiffness() {
         "soft spring (drop={soft_drop}) should flex further than stiff spring (drop={stiff_drop})"
     );
 }
+
+#[test]
+fn bullet_root_teleport_100_units_preserves_chain() {
+    let bones = vec![
+        BoneDef::new("root", None, Vec3::new(0.0, 10.0, 0.0)),
+        BoneDef::new("cloth_0", Some(0), Vec3::new(0.0, 8.5, 0.0)),
+        BoneDef::new("cloth_1", Some(1), Vec3::new(0.0, 7.0, 0.0)),
+        BoneDef::new("cloth_2", Some(2), Vec3::new(0.0, 5.5, 0.0)),
+    ];
+    let skeleton = Skeleton::new(bones).unwrap();
+
+    let mut pmx_bodies = vec![PmxRigidBody {
+        name_local: "root_rb".into(),
+        name_universal: "root_rb".into(),
+        bone: Some(0),
+        group: 0,
+        non_collision_mask: 0xFFFF,
+        shape: RIGID_BODY_SHAPE_SPHERE,
+        size: [0.8, 0.0, 0.0],
+        position: [0.0, 10.0, 0.0],
+        rotation: [0.0; 3],
+        mass: 0.0,
+        linear_damping: 0.0,
+        angular_damping: 0.0,
+        restitution: 0.0,
+        friction: 0.5,
+        mode: 0,
+    }];
+    let mut pmx_joints = Vec::new();
+    for i in 0..3usize {
+        let y = 8.5 - i as f32 * 1.5;
+        pmx_bodies.push(PmxRigidBody {
+            name_local: format!("cloth_{i}_rb"),
+            name_universal: format!("cloth_{i}_rb"),
+            bone: Some((i + 1) as u32),
+            group: 1,
+            non_collision_mask: 0xFFFD,
+            shape: RIGID_BODY_SHAPE_BOX,
+            size: [0.5, 0.6, 0.2],
+            position: [0.0, y, 0.0],
+            rotation: [0.0; 3],
+            mass: 0.4,
+            linear_damping: 0.2,
+            angular_damping: 0.2,
+            restitution: 0.0,
+            friction: 0.3,
+            mode: 1,
+        });
+        pmx_joints.push(PmxJoint {
+            name_local: format!("cloth_{i}_j"),
+            name_universal: format!("cloth_{i}_j"),
+            joint_type: 0,
+            rigid_body_a: i as u32,
+            rigid_body_b: (i + 1) as u32,
+            position: [0.0, y + 0.75, 0.0],
+            rotation: [0.0; 3],
+            position_min: [0.0; 3],
+            position_max: [0.0; 3],
+            rotation_min: [-0.6, -0.3, -0.6],
+            rotation_max: [0.6, 0.3, 0.6],
+            position_spring: [0.0; 3],
+            rotation_spring: [10.0; 3],
+        });
+    }
+
+    let mut rig = crate::BulletPhysicsRig::from_pmx(&pmx_bodies, &pmx_joints, &skeleton).unwrap();
+    let mut max_stretch = 0.0f32;
+    for frame in 0..40u32 {
+        let z = if frame < 10 { -303.0 } else { -203.0 };
+        let poses = vec![
+            BonePose {
+                translation: Vec3::new(0.0, 0.0, z),
+                ..Default::default()
+            },
+            BonePose::default(),
+            BonePose::default(),
+            BonePose::default(),
+        ];
+        let mut state = skeleton.evaluate_fk(&poses, true).unwrap();
+        rig.sync_before_physics(&state);
+        rig.step(1.0 / 60.0);
+        rig.sync_after_physics(&skeleton, &mut state);
+        for m in &state.world_matrices {
+            assert!(m.is_finite(), "non-finite bone matrix at frame {frame}");
+        }
+        let (s, _) = rig.locked_joint_max_stretch_detail();
+        assert!(s.is_finite(), "non-finite stretch at frame {frame}");
+        max_stretch = max_stretch.max(s);
+    }
+    assert!(
+        max_stretch < 0.5,
+        "100-unit teleport stretched locked chain: max_stretch={max_stretch}"
+    );
+}

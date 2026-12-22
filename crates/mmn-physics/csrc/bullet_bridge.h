@@ -65,6 +65,11 @@ void mmn_bullet_world_set_body_transform(
     const float rotation_xyzw[4],
     bool zero_velocity
 );
+void mmn_bullet_world_translate_all_dynamic(
+    MmnBulletWorld *world,
+    const float delta[3],
+    bool zero_velocity
+);
 bool mmn_bullet_world_get_body_transform(
     const MmnBulletWorld *world,
     int32_t body_index,

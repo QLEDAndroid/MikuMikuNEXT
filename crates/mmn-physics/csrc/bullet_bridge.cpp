@@ -59,6 +59,40 @@ public:
     btTransform m_transform;
 };
 
+struct LockedJointClamp {
+    int32_t body_a;
+    int32_t body_b;
+    btVector3 anchor_in_a;
+    btVector3 anchor_in_b;
+    btScalar max_sep;
+};
+
+constexpr btScalar kMaxLinearSpeed = 80.0f;  // MMD units/s (~6.4 m/s)
+constexpr btScalar kMaxAngularSpeed = 20.0f; // rad/s
+constexpr btScalar kLockedJointMaxSep = 0.35f; // MMD units (~2.8 cm)
+
+void clamp_velocities_tick_callback(btDynamicsWorld *world, btScalar /*timeStep*/) {
+    const int count = world->getNumCollisionObjects();
+    for (int i = 0; i < count; ++i) {
+        btRigidBody *body = btRigidBody::upcast(world->getCollisionObjectArray()[i]);
+        if (!body || body->isStaticOrKinematicObject()) {
+            continue;
+        }
+        btVector3 lv = body->getLinearVelocity();
+        if (!std::isfinite(lv.x()) || !std::isfinite(lv.y()) || !std::isfinite(lv.z())) {
+            body->setLinearVelocity(btVector3(0.0f, 0.0f, 0.0f));
+        } else if (lv.length2() > kMaxLinearSpeed * kMaxLinearSpeed) {
+            body->setLinearVelocity(lv * (kMaxLinearSpeed / lv.length()));
+        }
+        btVector3 av = body->getAngularVelocity();
+        if (!std::isfinite(av.x()) || !std::isfinite(av.y()) || !std::isfinite(av.z())) {
+            body->setAngularVelocity(btVector3(0.0f, 0.0f, 0.0f));
+        } else if (av.length2() > kMaxAngularSpeed * kMaxAngularSpeed) {
+            body->setAngularVelocity(av * (kMaxAngularSpeed / av.length()));
+        }
+    }
+}
+
 } // namespace
 
 struct MmnBulletWorld {
@@ -72,6 +106,7 @@ struct MmnBulletWorld {
     std::vector<std::unique_ptr<btMotionState>> motion_states;
     std::vector<std::unique_ptr<btRigidBody>> bodies;
     std::vector<std::unique_ptr<btGeneric6DofSpringConstraint>> constraints;
+    std::vector<LockedJointClamp> locked_joints;
 
     // Ground plane matching stock MMD floor (y = 0 in raw MMD units).
     std::unique_ptr<btStaticPlaneShape> floor_shape;
@@ -93,6 +128,7 @@ struct MmnBulletWorld {
         btContactSolverInfo &info = world->getSolverInfo();
         info.m_numIterations = 10;
         info.m_splitImpulse = true;
+        world->setInternalTickCallback(clamp_velocities_tick_callback, this, false);
 
         floor_shape = std::make_unique<btStaticPlaneShape>(btVector3(0.0f, 1.0f, 0.0f), 0.0f);
         floor_state = std::make_unique<btDefaultMotionState>(btTransform::getIdentity());
@@ -263,6 +299,25 @@ bool mmn_bullet_world_add_joint_6dof(MmnBulletWorld *world, const MmnBulletJoint
     // disableCollisionsBetweenLinkedBodies = false matches stock MMD Bullet semantics.
     world->world->addConstraint(c.get(), false);
     world->constraints.push_back(std::move(c));
+
+    // Record fully linear-locked joints for post-step pinch-ejection spike guarding.
+    bool all_locked = true;
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(desc->position_max[i] - desc->position_min[i]) >= 1e-4f
+            || std::abs(desc->position_min[i]) >= 1e-4f) {
+            all_locked = false;
+            break;
+        }
+    }
+    if (all_locked) {
+        LockedJointClamp lc;
+        lc.body_a = desc->body_a;
+        lc.body_b = desc->body_b;
+        lc.anchor_in_a = frame_a.getOrigin();
+        lc.anchor_in_b = frame_b.getOrigin();
+        lc.max_sep = kLockedJointMaxSep;
+        world->locked_joints.push_back(lc);
+    }
     return true;
 }
 
@@ -315,6 +370,34 @@ void mmn_bullet_world_set_body_transform(
     }
 }
 
+void mmn_bullet_world_translate_all_dynamic(
+    MmnBulletWorld *world,
+    const float delta[3],
+    bool zero_velocity
+) {
+    if (!world || !delta || !is_finite3(delta)) {
+        return;
+    }
+    const btVector3 d(delta[0], delta[1], delta[2]);
+    for (auto &body : world->bodies) {
+        if (!body || body->isStaticOrKinematicObject()) {
+            continue;
+        }
+        btTransform tf = body->getCenterOfMassTransform();
+        tf.setOrigin(tf.getOrigin() + d);
+        body->setCenterOfMassTransform(tf);
+        body->setWorldTransform(tf);
+        body->setInterpolationWorldTransform(tf);
+        if (body->getMotionState()) {
+            body->getMotionState()->setWorldTransform(tf);
+        }
+        if (zero_velocity) {
+            body->setLinearVelocity(btVector3(0.0f, 0.0f, 0.0f));
+            body->setAngularVelocity(btVector3(0.0f, 0.0f, 0.0f));
+        }
+    }
+}
+
 bool mmn_bullet_world_get_body_transform(
     const MmnBulletWorld *world,
     int32_t body_index,
@@ -351,6 +434,67 @@ void mmn_bullet_world_step(
     const int sub = std::clamp<int>(max_sub_steps, 1, 10);
     const float fdt = (std::isfinite(fixed_dt) && fixed_dt > 1e-5f) ? fixed_dt : (1.0f / 120.0f);
     world->world->stepSimulation(dt_seconds, sub, fdt);
+
+    // Post-step locked-joint distance clamp to prevent pinch-ejection spikes.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const auto &lc : world->locked_joints) {
+            btRigidBody *ba = world->bodies[static_cast<size_t>(lc.body_a)].get();
+            btRigidBody *bb = world->bodies[static_cast<size_t>(lc.body_b)].get();
+            if (!ba || !bb) {
+                continue;
+            }
+            const bool a_dyn = !ba->isStaticOrKinematicObject();
+            const bool b_dyn = !bb->isStaticOrKinematicObject();
+            if (!a_dyn && !b_dyn) {
+                continue;
+            }
+            btTransform ta = ba->getCenterOfMassTransform();
+            btTransform tb = bb->getCenterOfMassTransform();
+            const btVector3 wa = ta * lc.anchor_in_a;
+            const btVector3 wb = tb * lc.anchor_in_b;
+            const btVector3 diff = wb - wa;
+            const btScalar dist2 = diff.length2();
+            if (!std::isfinite(dist2) || dist2 <= lc.max_sep * lc.max_sep) {
+                continue;
+            }
+            const btScalar dist = std::sqrt(dist2);
+            const btVector3 dir = diff / dist;
+            const btVector3 excess = dir * (dist - lc.max_sep);
+
+            const btScalar inv_a = a_dyn ? ba->getInvMass() : 0.0f;
+            const btScalar inv_b = b_dyn ? bb->getInvMass() : 0.0f;
+            const btScalar inv_sum = inv_a + inv_b;
+            if (inv_sum <= 1e-8f) {
+                continue;
+            }
+            if (a_dyn) {
+                const btVector3 corr_a = excess * (inv_a / inv_sum);
+                ta.setOrigin(ta.getOrigin() + corr_a);
+                ba->setCenterOfMassTransform(ta);
+                ba->setWorldTransform(ta);
+                if (ba->getMotionState()) {
+                    ba->getMotionState()->setWorldTransform(ta);
+                }
+                const btScalar vn = ba->getLinearVelocity().dot(dir);
+                if (vn < 0.0f) {
+                    ba->setLinearVelocity(ba->getLinearVelocity() - dir * (vn * 0.8f));
+                }
+            }
+            if (b_dyn) {
+                const btVector3 corr_b = excess * (inv_b / inv_sum);
+                tb.setOrigin(tb.getOrigin() - corr_b);
+                bb->setCenterOfMassTransform(tb);
+                bb->setWorldTransform(tb);
+                if (bb->getMotionState()) {
+                    bb->getMotionState()->setWorldTransform(tb);
+                }
+                const btScalar vn = bb->getLinearVelocity().dot(dir);
+                if (vn > 0.0f) {
+                    bb->setLinearVelocity(bb->getLinearVelocity() - dir * (vn * 0.8f));
+                }
+            }
+        }
+    }
 }
 
 } // extern "C"
