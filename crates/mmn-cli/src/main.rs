@@ -126,6 +126,9 @@ enum Commands {
         offset: Vec<String>,
         #[arg(long)]
         camera: Option<PathBuf>,
+        /// Optional VMD light keyframes file (overrides light track in `--camera` when set)
+        #[arg(long)]
+        light: Option<PathBuf>,
         #[arg(long)]
         audio: Option<PathBuf>,
         /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
@@ -462,6 +465,7 @@ fn main() -> Result<()> {
             stage,
             offset,
             camera,
+            light,
             audio,
             shader,
             emd,
@@ -483,6 +487,7 @@ fn main() -> Result<()> {
                 stage.as_deref(),
                 &offset,
                 camera.as_deref(),
+                light.as_deref(),
                 audio.as_deref(),
                 &shader,
                 emd.as_deref(),
@@ -1188,6 +1193,7 @@ fn run_offline_render(
     stage_path: Option<&std::path::Path>,
     offsets: &[String],
     camera_path: Option<&std::path::Path>,
+    light_path: Option<&std::path::Path>,
     audio_path: Option<&std::path::Path>,
     shader_spec: &str,
     emd_path: Option<&std::path::Path>,
@@ -1301,14 +1307,26 @@ fn run_offline_render(
         composite_scene.append_scene(&stage_scene);
     }
 
-    let camera_track = if let Some(cpath) = camera_path {
+    let (camera_track, mut light_frames) = if let Some(cpath) = camera_path {
         let cbytes = std::fs::read(cpath)
             .with_context(|| format!("failed to read camera VMD: {}", cpath.display()))?;
         let cmodel = vmd::parse(&cbytes, &Limits::default())?;
-        VmdCameraTrack::from_frames(cmodel.camera_frames)
+        (
+            VmdCameraTrack::from_frames(cmodel.camera_frames),
+            cmodel.light_frames,
+        )
     } else {
-        VmdCameraTrack::default()
+        (VmdCameraTrack::default(), Vec::new())
     };
+    if let Some(lpath) = light_path {
+        let lbytes = std::fs::read(lpath)
+            .with_context(|| format!("failed to read light VMD: {}", lpath.display()))?;
+        let lmodel = vmd::parse(&lbytes, &Limits::default())?;
+        if !lmodel.light_frames.is_empty() {
+            light_frames = lmodel.light_frames;
+        }
+    }
+    light_frames.sort_by_key(|k| k.frame);
 
     let total_frames = frames_opt.unwrap_or_else(|| {
         if !motion_paths.is_empty() {
@@ -1457,6 +1475,26 @@ fn run_offline_render(
         } else {
             default_cam
         };
+        if !light_frames.is_empty() {
+            let pos = light_frames.partition_point(|k| (k.frame as f32) <= vmd_frame_f);
+            let dir = if pos == 0 {
+                Vec3::from_array(light_frames[0].position)
+            } else if pos >= light_frames.len() {
+                Vec3::from_array(light_frames[light_frames.len() - 1].position)
+            } else {
+                let a = &light_frames[pos - 1];
+                let b = &light_frames[pos];
+                let t = if b.frame > a.frame {
+                    ((vmd_frame_f - a.frame as f32) / (b.frame - a.frame) as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Vec3::from_array(a.position).lerp(Vec3::from_array(b.position), t)
+            };
+            if dir.length_squared() > 1e-6 {
+                renderer.light_dir = dir.normalize();
+            }
+        }
 
         let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)?;
         if let Some(stdin) = ffmpeg.stdin.as_mut() {
