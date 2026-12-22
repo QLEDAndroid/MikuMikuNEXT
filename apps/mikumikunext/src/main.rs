@@ -95,6 +95,7 @@ struct LoadedModel {
     skeleton_state: SkeletonState,
     ik_chains: Vec<IkChain>,
     physics_session: Option<PmxPhysicsSession>,
+    #[allow(dead_code)]
     has_model: bool,
 }
 

@@ -1104,6 +1104,7 @@ fn parse_offset_vec(raw: Option<&str>) -> Vec3 {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn load_model_scene(
     model_path: &std::path::Path,
     emd_path: Option<&std::path::Path>,
