@@ -1753,11 +1753,11 @@ fn run_offline_render(
                 continue;
             }
             if !actor.visibility_keys.is_empty() {
-                gpu_scene.set_slice_hidden(
-                    actor.slice.material_offset,
-                    actor.slice.material_count,
-                    false,
-                );
+                for mi in 0..actor.slice.material_count {
+                    let gidx = actor.slice.material_offset + mi;
+                    let hide = forced_hidden.get(gidx).copied().unwrap_or(false);
+                    gpu_scene.set_slice_hidden(gidx, 1, hide);
+                }
             }
             if let Some(m) = &actor.pmx_opt {
                 if !actor.morph_tracks.is_empty() && has_material_morphs(m) {
