@@ -751,6 +751,13 @@ impl ApplicationHandler for App {
                     Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => {}
                 }
 
+                if self.playing
+                    || (self.physics_enabled
+                        && self.actors.iter().any(|a| a.physics_session.is_some()))
+                {
+                    vp.window.request_redraw();
+                }
+
                 if self.lookdev.pending_toggle_play {
                     self.lookdev.pending_toggle_play = false;
                     self.playing = !self.playing;
@@ -782,13 +789,6 @@ impl ApplicationHandler for App {
                         }
                         self.update_window_title();
                     }
-                }
-
-                if self.playing
-                    || (self.physics_enabled
-                        && self.actors.iter().any(|a| a.physics_session.is_some()))
-                {
-                    vp.window.request_redraw();
                 }
             }
             _ => {}
