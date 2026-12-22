@@ -107,8 +107,11 @@ impl LookDevPanel {
                     }
 
                     ui.add(
-                        egui::Slider::new(&mut renderer.controller_uniforms.shadow_strength, 0.0..=1.5)
-                            .text("Shadow"),
+                        egui::Slider::new(
+                            &mut renderer.controller_uniforms.shadow_strength,
+                            0.0..=1.5,
+                        )
+                        .text("Shadow"),
                     );
                     ui.add(
                         egui::Slider::new(&mut renderer.bloom_intensity, 0.0..=1.5).text("Bloom"),
@@ -250,10 +253,10 @@ impl LookDevPanel {
                             };
                             let entry = sidecar.materials.entry(mat.name.clone()).or_default();
                             entry.visible = Some(mat.diffuse[3] > 0.01);
-                            entry.roughness = (mat.roughness_override >= 0.0)
-                                .then_some(mat.roughness_override);
-                            entry.metalness = (mat.metallic_override >= 0.0)
-                                .then_some(mat.metallic_override);
+                            entry.roughness =
+                                (mat.roughness_override >= 0.0).then_some(mat.roughness_override);
+                            entry.metalness =
+                                (mat.metallic_override >= 0.0).then_some(mat.metallic_override);
                             entry.normal_strength = Some(mat.normal_strength);
                             entry.emissive_intensity = Some(mat.emissive_intensity);
                             if self.selected_preset > 0 {
