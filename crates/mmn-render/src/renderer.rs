@@ -94,7 +94,7 @@ impl GpuScene {
         &mut self,
         queue: &wgpu::Queue,
         idx: usize,
-        uniform: &MaterialUniform,
+        uniform: &crate::scene::MaterialUniform,
         hidden: bool,
         is_transparent: bool,
     ) {
