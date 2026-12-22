@@ -24,9 +24,8 @@ pub use glam;
 pub use image;
 pub use mme_adapter::{
     bind_controller_morphs, classify_material_name, extract_fx_params, is_placeholder_fx_tex,
-    ControllerUniforms,
-    EmdDocument, EmmDocument, FxExtractedParams, FxFormat, MaterialOverride, MaterialSidecar,
-    MmeAdapterError, SceneSettings,
+    ControllerUniforms, EmdDocument, EmmDocument, FxExtractedParams, FxFormat, MaterialOverride,
+    MaterialSidecar, MmeAdapterError, SceneSettings,
 };
 pub use pollster;
 pub use renderer::{GpuScene, HdrTargets, MmdRenderer};
