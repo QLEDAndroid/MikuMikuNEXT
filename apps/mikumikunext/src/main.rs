@@ -599,6 +599,9 @@ impl ApplicationHandler for App {
                                         sess.reset_to_pose(&actor.skeleton_state);
                                     }
                                 }
+                            } else {
+                                // Immediately re-evaluate clean FK poses without leftover physics matrices.
+                                self.evaluate_and_step(0.0);
                             }
                             self.update_window_title();
                         }

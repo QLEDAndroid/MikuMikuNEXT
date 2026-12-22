@@ -975,6 +975,7 @@ struct QaReport {
     vmd_eval_ms_avg: f64,
     fk_ik_ms_avg: f64,
     physics_ms_avg: f64,
+    max_frame_phys_ms: f64,
     render_ms_avg: f64,
     total_ms_avg: f64,
     total_ms_p95: f64,
@@ -1611,6 +1612,7 @@ fn run_qa(
     let mut vmd_ms_sum = 0.0f64;
     let mut fk_ik_ms_sum = 0.0f64;
     let mut phys_ms_sum = 0.0f64;
+    let mut max_frame_phys_ms = 0.0f64;
     let sync_before_ms_sum = 0.0f64;
     let mut jolt_step_ms_sum = 0.0f64;
     let sync_after_ms_sum = 0.0f64;
@@ -1656,6 +1658,9 @@ fn run_qa(
         }
         let phys_ms = t2.elapsed().as_secs_f64() * 1000.0;
         phys_ms_sum += phys_ms;
+        if phys_ms > max_frame_phys_ms {
+            max_frame_phys_ms = phys_ms;
+        }
 
         check_frame_integrity(frame, &state, &bone_names, rest_height, &mut accum);
 
@@ -1787,6 +1792,7 @@ fn run_qa(
         vmd_eval_ms_avg: vmd_ms_sum / n,
         fk_ik_ms_avg: fk_ik_ms_sum / n,
         physics_ms_avg: phys_ms_sum / n,
+        max_frame_phys_ms,
         render_ms_avg: render_ms_sum / n,
         total_ms_avg: total_avg,
         total_ms_p95: total_p95,

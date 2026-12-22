@@ -492,9 +492,10 @@ void mmn_bullet_world_step(
     if (!world || !std::isfinite(dt_seconds) || dt_seconds <= 0.0f) {
         return;
     }
-    const int sub = std::clamp<int>(max_sub_steps, 1, 10);
+    const float clamped_dt = std::min(dt_seconds, 1.0f / 30.0f);
+    const int sub = std::clamp<int>(max_sub_steps, 1, 2);
     const float fdt = (std::isfinite(fixed_dt) && fixed_dt > 1e-5f) ? fixed_dt : (1.0f / 120.0f);
-    world->world->stepSimulation(dt_seconds, sub, fdt);
+    world->world->stepSimulation(clamped_dt, sub, fdt);
 
     // Post-step locked-joint distance clamp to prevent pinch-ejection spikes.
     for (int pass = 0; pass < 2; ++pass) {

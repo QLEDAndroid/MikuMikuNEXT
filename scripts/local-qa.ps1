@@ -73,7 +73,7 @@ foreach ($m in $models) {
         $rows += [PSCustomObject]@{
             Suite  = "Physics-Short"
             Target = $m.Name
-            Detail = "FPS=$([math]::Round($r.effective_fps,1)) phys=$([math]::Round($r.physics_ms_avg,2))ms drift=$([math]::Round($r.max_bone_drift_ratio,2)) stretch=$([math]::Round($r.max_locked_joint_stretch,4)) NaN=$($r.nan_or_inf_bones)"
+            Detail = "FPS=$([math]::Round($r.effective_fps,1)) phys=$([math]::Round($r.physics_ms_avg,2))ms max_phys=$([math]::Round($r.max_frame_phys_ms,2))ms drift=$([math]::Round($r.max_bone_drift_ratio,2)) stretch=$([math]::Round($r.max_locked_joint_stretch,4)) NaN=$($r.nan_or_inf_bones)"
             Status = if ($ok) { "PASS" } else { "FAIL" }
         }
     } else {
@@ -161,7 +161,7 @@ if ($IncludeDeep -and (Test-Path $pdaftPath) -and (Test-Path $Motion)) {
     $rows += [PSCustomObject]@{
         Suite  = "Physics-Deep"
         Target = "PDAFT 3602f"
-        Detail = "stretch=$([math]::Round($rd.max_locked_joint_stretch,4)) NaN=$($rd.nan_or_inf_bones)"
+        Detail = "max_phys=$([math]::Round($rd.max_frame_phys_ms,2))ms stretch=$([math]::Round($rd.max_locked_joint_stretch,4)) NaN=$($rd.nan_or_inf_bones)"
         Status = if ($ok) { "PASS" } else { "FAIL" }
     }
 }
