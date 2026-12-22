@@ -21,6 +21,9 @@ pub struct JoltPhysicsWorld {
     collision_steps: i32,
 }
 
+// SAFETY: `MmnJoltWorld` is exclusively owned by `JoltPhysicsWorld` and not shared across threads.
+unsafe impl Send for JoltPhysicsWorld {}
+
 impl JoltPhysicsWorld {
     /// Creates a new Jolt physics world with the given configuration.
     pub fn new(config: PhysicsConfig) -> Result<Self, PhysicsError> {

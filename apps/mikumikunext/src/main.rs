@@ -720,7 +720,10 @@ impl ApplicationHandler for App {
                     Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => {}
                 }
 
-                if self.playing || (self.physics_enabled && self.physics_session.is_some()) {
+                if self.playing
+                    || (self.physics_enabled
+                        && self.actors.iter().any(|a| a.physics_session.is_some()))
+                {
                     vp.window.request_redraw();
                 }
             }

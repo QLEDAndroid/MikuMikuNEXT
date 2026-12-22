@@ -1080,7 +1080,7 @@ struct RenderActor {
     skeleton: Skeleton,
     ik_chains: Vec<IkChain>,
     bone_names: Vec<String>,
-    tracks: HashMap<String, Vec<VmdKeyframe>>,
+    tracks: VmdTrackMap,
     morph_tracks: HashMap<usize, Vec<(u32, f32)>>,
     morph_weights: Vec<f32>,
     phys_session: Option<PmxPhysicsSession>,
