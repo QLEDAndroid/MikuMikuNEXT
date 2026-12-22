@@ -16,8 +16,16 @@ pub const MATERIAL_PRESETS: &[&str] = &[
     "auto", "skin", "hair", "cloth", "tights", "metal", "eyelash", "emissive", "hidden",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookDevTab {
+    Scene,
+    Lighting,
+    Materials,
+}
+
 pub struct LookDevPanel {
     pub open: bool,
+    pub tab: LookDevTab,
     pub selected_material: usize,
     pub selected_preset: usize,
     pub status: String,
@@ -31,6 +39,7 @@ impl LookDevPanel {
     pub fn new(scene_path: PathBuf, mmnmat_path: PathBuf) -> Self {
         Self {
             open: false,
+            tab: LookDevTab::Scene,
             selected_material: 0,
             selected_preset: 0,
             status: "Press F2 to toggle Look-Dev".to_string(),
@@ -70,8 +79,16 @@ impl LookDevPanel {
                     );
                     ui.separator();
 
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.tab, LookDevTab::Scene, "Scene");
+                        ui.selectable_value(&mut self.tab, LookDevTab::Lighting, "Lighting");
+                        ui.selectable_value(&mut self.tab, LookDevTab::Materials, "Materials");
+                    });
+                    ui.separator();
+
                     // === SCENE SECTION ===
-                    ui.label(egui::RichText::new("SCENE").strong());
+                    if self.tab == LookDevTab::Scene {
+                        ui.label(egui::RichText::new("SCENE").strong());
                     egui::ComboBox::from_label("Shader Pack")
                         .selected_text(current_shader.as_str())
                         .show_ui(ui, |ui| {
@@ -85,6 +102,11 @@ impl LookDevPanel {
                                 }
                             }
                         });
+                    }
+
+                    if self.tab == LookDevTab::Lighting {
+                        ui.label(egui::RichText::new("LIGHTING & RAYCAST").strong());
+                    }
 
                     let mut lx = renderer.light_dir.x;
                     let mut ly = renderer.light_dir.y;

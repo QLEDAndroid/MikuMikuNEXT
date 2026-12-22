@@ -171,6 +171,9 @@ pub struct FxExtractedParams {
     pub normal_map: Option<PathBuf>,
     pub smoothness_map: Option<PathBuf>,
     pub metalness_map: Option<PathBuf>,
+    pub occlusion_map: Option<PathBuf>,
+    pub alpha_map: Option<PathBuf>,
+    pub custom_a_map: Option<PathBuf>,
     pub emissive_map: Option<PathBuf>,
     pub toon_threshold_map: Option<PathBuf>,
     /// Shadekai `_H` shadow/skin mask texture.
@@ -285,6 +288,15 @@ pub fn extract_fx_params(src: &str) -> FxExtractedParams {
     }
     if let Some(v) = non_empty_define(&out.defines, "METALNESS_MAP_FILE") {
         out.metalness_map = Some(PathBuf::from(normalize_fx_path(v)));
+    }
+    if let Some(v) = non_empty_define(&out.defines, "OCCLUSION_MAP_FILE") {
+        out.occlusion_map = Some(PathBuf::from(normalize_fx_path(v)));
+    }
+    if let Some(v) = non_empty_define(&out.defines, "ALPHA_MAP_FILE") {
+        out.alpha_map = Some(PathBuf::from(normalize_fx_path(v)));
+    }
+    if let Some(v) = non_empty_define(&out.defines, "CUSTOM_A_MAP_FILE") {
+        out.custom_a_map = Some(PathBuf::from(normalize_fx_path(v)));
     }
     if let Some(v) = non_empty_define(&out.defines, "EMISSIVE_MAP_FILE") {
         out.emissive_map = Some(PathBuf::from(normalize_fx_path(v)));
