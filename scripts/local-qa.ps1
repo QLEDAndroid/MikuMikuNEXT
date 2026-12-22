@@ -65,12 +65,15 @@ foreach ($m in $models) {
     $reportPath = Join-Path $outDir "report.json"
     if (Test-Path $reportPath) {
         $r = Get-Content $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        $ok = ($r.passed -and $exitCode -eq 0 -and $r.nan_or_inf_bones -eq 0 -and $r.max_locked_joint_stretch -le 1.50)
+        $fpsOk = $true
+        if ($m.Name -eq "PDAFT_Miku.pmx" -and $r.effective_fps -lt 55.0) { $fpsOk = $false }
+        if ($m.Name -eq "YYB_Miku_10th.pmx" -and $r.effective_fps -lt 25.0) { $fpsOk = $false }
+        $ok = ($r.passed -and $exitCode -eq 0 -and $r.nan_or_inf_bones -eq 0 -and $r.max_locked_joint_stretch -le 1.50 -and $fpsOk)
         if (-not $ok) { $anyFailed = $true }
         $rows += [PSCustomObject]@{
             Suite  = "Physics-Short"
             Target = $m.Name
-            Detail = "FPS=$([math]::Round($r.effective_fps,1)) drift=$([math]::Round($r.max_bone_drift_ratio,2)) stretch=$([math]::Round($r.max_locked_joint_stretch,4)) NaN=$($r.nan_or_inf_bones)"
+            Detail = "FPS=$([math]::Round($r.effective_fps,1)) phys=$([math]::Round($r.physics_ms_avg,2))ms drift=$([math]::Round($r.max_bone_drift_ratio,2)) stretch=$([math]::Round($r.max_locked_joint_stretch,4)) NaN=$($r.nan_or_inf_bones)"
             Status = if ($ok) { "PASS" } else { "FAIL" }
         }
     } else {

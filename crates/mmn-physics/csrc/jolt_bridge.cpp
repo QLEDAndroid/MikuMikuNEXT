@@ -3,7 +3,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -182,7 +182,7 @@ bool is_finite4(const float v[4]) {
 struct MmnJoltWorld {
     // Declared before physics_system so physics_system is destroyed first.
     JPH::TempAllocatorImpl temp_allocator;
-    JPH::JobSystemThreadPool job_system;
+    JPH::JobSystemSingleThreaded job_system;
     BroadPhaseLayerInterfaceImpl broad_phase_layer_interface;
     ObjectVsBroadPhaseLayerFilterImpl object_vs_broad_phase_filter;
     ObjectLayerPairFilterImpl object_layer_pair_filter;
@@ -193,11 +193,7 @@ struct MmnJoltWorld {
 
     explicit MmnJoltWorld(float gravity_y)
         : temp_allocator(2 * 1024 * 1024)
-        , job_system(
-              JPH::cMaxPhysicsJobs,
-              JPH::cMaxPhysicsBarriers,
-              std::clamp<int>(static_cast<int>(std::thread::hardware_concurrency()) - 1, 2, 4)
-          )
+        , job_system(JPH::cMaxPhysicsJobs)
         , group_filter(new MmdGroupFilter()) {
         constexpr JPH::uint cMaxBodies = 1024;
         constexpr JPH::uint cNumBodyMutexes = 0;
@@ -214,8 +210,8 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 8;
-        phys_settings.mNumPositionSteps = 4;
+        phys_settings.mNumVelocitySteps = 6;
+        phys_settings.mNumPositionSteps = 3;
         phys_settings.mBaumgarte = 0.40f;
         phys_settings.mPenetrationSlop = 0.004f;
         phys_settings.mSpeculativeContactDistance = 0.015f;
@@ -650,7 +646,8 @@ void mmn_jolt_world_step(MmnJoltWorld *world, float dt_seconds, int32_t collisio
 
     // Gentle upward-velocity and high-speed hair whip damper so light outer strands
     // do not whip straight up into the air during spins while hanging naturally under 1g.
-    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    // Safe to use NoLock right after single-threaded Update() finishes.
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterfaceNoLock();
     for (const JPH::BodyID id : world->dynamic_bodies) {
         if (id.IsInvalid() || !bi.IsAdded(id)) {
             continue;
