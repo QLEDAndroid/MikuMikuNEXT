@@ -443,7 +443,7 @@ fn main() -> Result<()> {
                 .enumerate()
                 .map(|(i, mat)| {
                     let tex = mat
-                        .texture_index
+                        .texture
                         .and_then(|ti| m.textures.get(ti as usize))
                         .cloned()
                         .unwrap_or_default();
