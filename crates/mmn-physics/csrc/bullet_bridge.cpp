@@ -126,8 +126,9 @@ struct MmnBulletWorld {
         );
         world->setGravity(btVector3(0.0f, gravity_y, 0.0f));
         btContactSolverInfo &info = world->getSolverInfo();
-        info.m_numIterations = 10;
+        info.m_numIterations = 20;
         info.m_splitImpulse = true;
+        info.m_splitImpulsePenetrationThreshold = -0.02f;
         world->setInternalTickCallback(clamp_velocities_tick_callback, this, false);
 
         floor_shape = std::make_unique<btStaticPlaneShape>(btVector3(0.0f, 1.0f, 0.0f), 0.0f);
@@ -308,7 +309,8 @@ bool mmn_bullet_world_add_joint_6dof(MmnBulletWorld *world, const MmnBulletJoint
         }
         if (std::abs(desc->rotation_spring[i]) > 1e-6f) {
             c->enableSpring(i + 3, true);
-            c->setStiffness(i + 3, desc->rotation_spring[i]);
+            c->setStiffness(i + 3, std::min(desc->rotation_spring[i], 30.0f));
+            c->setDamping(i + 3, 0.5f);
         }
     }
     c->setEquilibriumPoint();
