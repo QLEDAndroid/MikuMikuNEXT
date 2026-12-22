@@ -56,6 +56,23 @@ pub fn registered_tools() -> Vec<McpToolDescriptor> {
             name: "render_export",
             description: "Queue an offline FFmpeg MP4/WebM/PNG sequence export job.",
         },
+        McpToolDescriptor {
+            name: "inspect_model",
+            description:
+                "Inspect a PMX/PMD model's material subsets (index, name, texture, alpha) and physics body/joint counts.",
+        },
+        McpToolDescriptor {
+            name: "import_emd",
+            description: "Convert a legacy MME `.emd` effect assignment into a `.mmnmat` sidecar.",
+        },
+        McpToolDescriptor {
+            name: "write_mmnmat",
+            description: "Write or update a `.mmnmat` TOML material override sidecar file.",
+        },
+        McpToolDescriptor {
+            name: "write_mmnscene",
+            description: "Write or update a `.mmnscene` TOML lighting/post-process scene file.",
+        },
     ]
 }
 

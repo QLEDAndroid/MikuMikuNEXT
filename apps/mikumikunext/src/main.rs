@@ -41,6 +41,9 @@ struct Args {
     /// Optional `.mmnmat` TOML sidecar override file
     #[arg(long)]
     mmnmat: Option<PathBuf>,
+    /// Optional `.mmnscene` TOML lighting/bloom/FXAA scene file
+    #[arg(long)]
+    scene: Option<PathBuf>,
 }
 
 struct GpuViewport {
@@ -898,9 +901,16 @@ fn main() -> Result<()> {
             .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
         loaded.scene.apply_mmnmat(&sidecar);
     }
+    let effective_shader = if let Some(scene_path) = &args.scene {
+        let cfg = mmn_render::SceneSettings::load_from_path(scene_path)
+            .with_context(|| format!("failed to load mmnscene: {}", scene_path.display()))?;
+        cfg.shader.unwrap_or(args.shader)
+    } else {
+        args.shader
+    };
     let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
     let event_loop = EventLoop::new()?;
-    let mut app = App::new(loaded, motion, args.physics, args.shader);
+    let mut app = App::new(loaded, motion, args.physics, effective_shader);
     event_loop.run_app(&mut app)?;
     Ok(())
 }

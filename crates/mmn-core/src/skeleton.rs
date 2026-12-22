@@ -301,11 +301,13 @@ impl Skeleton {
     ) {
         let mut cursor = 0usize;
         while cursor < order.len() {
+            let layer_start = cursor;
             let layer = self.bones[order[cursor]].deform_layer;
             while cursor < order.len() && self.bones[order[cursor]].deform_layer == layer {
                 self.evaluate_single_bone(order[cursor], poses, state);
                 cursor += 1;
             }
+            let mut ran_ik = false;
             for chain in chains {
                 if chain.ik_bone < self.bones.len() {
                     let ik_bone = &self.bones[chain.ik_bone];
@@ -313,6 +315,24 @@ impl Skeleton {
                         && ik_bone.deform_layer == layer
                     {
                         crate::ik::solve_ik_chain(self, chain, state);
+                        ran_ik = true;
+                    }
+                }
+            }
+            if ran_ik {
+                // Re-evaluate grant/append bones (e.g. 左足D/右足D/左ひざD) and propagate
+                // world/skin matrices in topological order after IK updates link bones.
+                for &idx in &order[layer_start..cursor] {
+                    if self.bones[idx].inherit.is_some() {
+                        self.evaluate_single_bone(idx, poses, state);
+                    } else if let Some(p) = self.bones[idx].parent {
+                        let local_mat = Mat4::from_rotation_translation(
+                            state.local_rotations[idx],
+                            self.rest_offsets[idx] + state.local_translations[idx],
+                        );
+                        let world_mat = state.world_matrices[p] * local_mat;
+                        state.world_matrices[idx] = world_mat;
+                        state.skin_matrices[idx] = world_mat * self.inv_bind_matrices[idx];
                     }
                 }
             }
@@ -471,6 +491,56 @@ pub(crate) fn scale_quat(q: Quat, weight: f32) -> Quat {
 mod tests {
     use super::*;
     use std::f32::consts::FRAC_PI_2;
+
+    #[test]
+    fn grant_bone_inherits_solved_ik_rotation_in_same_layer() {
+        use crate::ik::{IkChain, IkLink};
+
+        let mut d_thigh = BoneDef::new("left_thigh_d", None, Vec3::new(0.0, 10.0, 0.0));
+        d_thigh.inherit = Some(BoneInherit {
+            parent: 0,
+            weight: 1.0,
+            rotate: true,
+            translate: false,
+            local: false,
+        });
+        let bones = vec![
+            BoneDef::new("left_thigh", None, Vec3::new(0.0, 10.0, 0.0)),
+            BoneDef::new("left_knee", Some(0), Vec3::new(0.0, 5.0, 0.0)),
+            BoneDef::new("left_ankle", Some(1), Vec3::new(0.0, 0.0, 0.0)),
+            BoneDef::new("left_ik", None, Vec3::new(0.0, 0.0, 0.0)),
+            d_thigh,
+        ];
+        let skel = Skeleton::new(bones).unwrap();
+        let mut poses = vec![BonePose::default(); 5];
+        // Pre-rotate thigh +90 deg forward (Project Diva X HD VMD convention).
+        poses[0].rotation = Quat::from_rotation_x(FRAC_PI_2);
+        let chain = IkChain {
+            ik_bone: 3,
+            effector_bone: 2,
+            loop_count: 40,
+            limit_radians: 1.0,
+            links: vec![
+                IkLink {
+                    bone: 1,
+                    limits: None,
+                },
+                IkLink {
+                    bone: 0,
+                    limits: None,
+                },
+            ],
+        };
+        let mut state = SkeletonState::new(5);
+        skel.evaluate_fk_and_ik_into(&poses, &[chain], &mut state, true)
+            .unwrap();
+        // D-bone must match the IK-solved thigh rotation, NOT the raw +90 deg FK pose.
+        let dot = state.local_rotations[4].dot(state.local_rotations[0]).abs();
+        assert!(
+            dot > 0.9999,
+            "D-bone did not inherit IK rotation (dot={dot})"
+        );
+    }
 
     #[test]
     fn fk_hierarchy_and_skin_matrix() {

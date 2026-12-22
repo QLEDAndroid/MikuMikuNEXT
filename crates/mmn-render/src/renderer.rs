@@ -147,6 +147,11 @@ pub struct MmdRenderer {
     composite_pipeline: wgpu::RenderPipeline,
     pub shader_mode: ShaderMode,
     pub controller_uniforms: ControllerUniforms,
+    pub light_dir: Vec3,
+    pub bloom_threshold: f32,
+    pub bloom_intensity: f32,
+    pub fxaa_enabled: bool,
+    pub vignette: f32,
     pub color_format: wgpu::TextureFormat,
     pub sample_count: u32,
 }
@@ -763,6 +768,11 @@ impl MmdRenderer {
             composite_pipeline,
             shader_mode: ShaderMode::Toon,
             controller_uniforms,
+            light_dir: Vec3::new(-0.5, -1.0, 0.5).normalize(),
+            bloom_threshold: 1.18,
+            bloom_intensity: 0.12,
+            fxaa_enabled: true,
+            vignette: 0.0,
             color_format,
             sample_count,
         }
@@ -924,6 +934,34 @@ impl MmdRenderer {
         );
         self.shader_mode = ShaderMode::Raycast;
         Ok(())
+    }
+
+    /// Applies unified `.mmnscene` lighting, bloom, FXAA, and exposure settings.
+    pub fn apply_scene_settings(&mut self, settings: &crate::SceneSettings) {
+        if let Some(dir) = settings.light_dir {
+            let v = Vec3::from_array(dir);
+            if v.length_squared() > 1e-6 && v.is_finite() {
+                self.light_dir = v.normalize();
+            }
+        }
+        if let Some(s) = settings.shadow_strength {
+            self.controller_uniforms.shadow_strength = s.clamp(0.0, 1.0);
+        }
+        if let Some(e) = settings.exposure {
+            self.controller_uniforms.exposure = e.clamp(0.1, 4.0);
+        }
+        if let Some(t) = settings.bloom_threshold {
+            self.bloom_threshold = t.clamp(0.1, 4.0);
+        }
+        if let Some(i) = settings.bloom_intensity {
+            self.bloom_intensity = i.clamp(0.0, 2.0);
+        }
+        if let Some(f) = settings.fxaa {
+            self.fxaa_enabled = f;
+        }
+        if let Some(v) = settings.vignette {
+            self.vignette = v.clamp(0.0, 1.0);
+        }
     }
 
     /// Applies a `--shader` spec: `toon`, `raycast`, pack ID in `shaders/`, or custom dir path.
@@ -1187,14 +1225,24 @@ impl MmdRenderer {
         let bright_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mmn-post-bright-buf"),
             contents: bytemuck::bytes_of(&PostUniform {
-                params: [1.0 / w as f32, 1.0 / h as f32, 0.12, 1.18],
+                params: [
+                    1.0 / w as f32,
+                    1.0 / h as f32,
+                    self.bloom_intensity,
+                    self.bloom_threshold,
+                ],
             }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let blur_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mmn-post-blur-buf"),
             contents: bytemuck::bytes_of(&PostUniform {
-                params: [1.0 / bw as f32, 1.0 / bh as f32, 0.12, 1.18],
+                params: [
+                    1.0 / bw as f32,
+                    1.0 / bh as f32,
+                    self.bloom_intensity,
+                    self.bloom_threshold,
+                ],
             }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
@@ -1302,7 +1350,7 @@ impl MmdRenderer {
         hdr_targets: Option<&HdrTargets>,
     ) {
         let eye = camera.eye_position();
-        let light_dir = Vec3::new(-0.5, -1.0, 0.5).normalize();
+        let light_dir = self.light_dir;
         let cam_uniform = CameraUniform {
             view_proj: camera.view_proj().to_cols_array_2d(),
             view: camera.view_matrix().to_cols_array_2d(),

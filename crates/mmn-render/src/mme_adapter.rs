@@ -445,6 +445,51 @@ pub struct MaterialOverride {
     pub edge_scale: Option<f32>,
 }
 
+/// Unified `.mmnscene` TOML configuration for shader, lighting, bloom, FXAA, and tonemap settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_dir: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_strength: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bloom_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bloom_intensity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fxaa: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vignette: Option<f32>,
+}
+
+impl SceneSettings {
+    pub fn from_toml_str(src: &str) -> Result<Self, MmeAdapterError> {
+        Ok(toml::from_str(src)?)
+    }
+
+    pub fn to_toml_string(&self) -> Result<String, MmeAdapterError> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
+    pub fn load_from_path(path: &Path) -> Result<Self, MmeAdapterError> {
+        let text = std::fs::read_to_string(path)?;
+        Self::from_toml_str(&text)
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> Result<(), MmeAdapterError> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = self.to_toml_string()?;
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+}
+
 /// `.mmnmat` TOML sidecar storing non-destructive per-material overrides for a PMX/PMD model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialSidecar {

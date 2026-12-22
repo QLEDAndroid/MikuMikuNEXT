@@ -17,7 +17,8 @@ use mmn_physics::{
     bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig,
 };
 use mmn_render::{
-    wgpu, EmdDocument, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext, RenderScene,
+    wgpu, EmdDocument, MaterialOverride, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext,
+    RenderScene, SceneSettings,
 };
 use serde::Serialize;
 
@@ -58,6 +59,9 @@ enum Commands {
         /// Optional `.mmnmat` TOML sidecar override file
         #[arg(long)]
         mmnmat: Option<PathBuf>,
+        /// Optional `.mmnscene` TOML lighting/bloom/FXAA scene file
+        #[arg(long)]
+        scene: Option<PathBuf>,
     },
     /// Bake rigid-body physics for a PMX model into a VMD motion file
     BakePhysics {
@@ -124,6 +128,9 @@ enum Commands {
         /// Optional `.mmnmat` TOML sidecar override file
         #[arg(long)]
         mmnmat: Option<PathBuf>,
+        /// Optional `.mmnscene` TOML lighting/bloom/FXAA scene file
+        #[arg(long)]
+        scene: Option<PathBuf>,
         #[arg(long, default_value_t = 1280)]
         width: u32,
         #[arg(long, default_value_t = 720)]
@@ -135,6 +142,50 @@ enum Commands {
         frames: Option<u32>,
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Inspect material subsets (index, name, texture, alpha) and physics counts as JSON
+    InspectModel {
+        #[arg(long)]
+        model: PathBuf,
+    },
+    /// Convert a legacy MME `.emd` effect assignment into a `.mmnmat` TOML sidecar
+    ImportEmd {
+        #[arg(long)]
+        emd: PathBuf,
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Write or update a `.mmnmat` material preset override entry
+    WriteMmnmat {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        material: String,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        visible: Option<bool>,
+    },
+    /// Write a `.mmnscene` TOML lighting/bloom/FXAA/exposure configuration file
+    WriteMmnscene {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        shader: Option<String>,
+        #[arg(long)]
+        shadow_strength: Option<f32>,
+        #[arg(long)]
+        bloom_threshold: Option<f32>,
+        #[arg(long)]
+        bloom_intensity: Option<f32>,
+        #[arg(long)]
+        fxaa: Option<bool>,
+        #[arg(long)]
+        exposure: Option<f32>,
+        #[arg(long)]
+        vignette: Option<f32>,
     },
 }
 
@@ -169,6 +220,7 @@ fn main() -> Result<()> {
             shader,
             emd,
             mmnmat,
+            scene: scene_cfg_path,
         } => {
             let bytes = std::fs::read(&model)
                 .with_context(|| format!("failed to read model: {}", model.display()))?;
@@ -218,8 +270,20 @@ fn main() -> Result<()> {
             }
             let ctx = RenderContext::new_headless()?;
             let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+            let scene_cfg = scene_cfg_path
+                .as_deref()
+                .map(SceneSettings::load_from_path)
+                .transpose()
+                .context("failed to load .mmnscene")?;
+            let effective_shader = scene_cfg
+                .as_ref()
+                .and_then(|s| s.shader.as_deref())
+                .unwrap_or(&shader);
+            if let Some(cfg) = &scene_cfg {
+                renderer.apply_scene_settings(cfg);
+            }
             renderer
-                .apply_shader_spec(&ctx, &shader)
+                .apply_shader_spec(&ctx, effective_shader)
                 .map_err(|e| anyhow::anyhow!(e))?;
             let gpu_scene = renderer.upload_scene(&ctx, &scene);
             let camera = OrbitCamera::frame_bounds(
@@ -345,6 +409,7 @@ fn main() -> Result<()> {
             shader,
             emd,
             mmnmat,
+            scene,
             width,
             height,
             fps,
@@ -359,12 +424,141 @@ fn main() -> Result<()> {
                 &shader,
                 emd.as_deref(),
                 mmnmat.as_deref(),
+                scene.as_deref(),
                 width,
                 height,
                 fps,
                 frames,
                 &out,
             )?;
+        }
+        Commands::InspectModel { model } => {
+            let bytes = std::fs::read(&model)
+                .with_context(|| format!("failed to read model: {}", model.display()))?;
+            let m = pmx::parse(&bytes, &Limits::default())
+                .with_context(|| format!("failed to parse PMX: {}", model.display()))?;
+            let materials: Vec<serde_json::Value> = m
+                .materials
+                .iter()
+                .enumerate()
+                .map(|(i, mat)| {
+                    let tex = mat
+                        .texture_index
+                        .and_then(|ti| m.textures.get(ti as usize))
+                        .cloned()
+                        .unwrap_or_default();
+                    serde_json::json!({
+                        "index": i,
+                        "name": mat.name_local,
+                        "texture": tex,
+                        "alpha": mat.diffuse[3],
+                        "faces": mat.surface_count / 3,
+                    })
+                })
+                .collect();
+            let report = serde_json::json!({
+                "model": m.header.name_local,
+                "vertices": m.vertices.len(),
+                "bones": m.bones.len(),
+                "rigid_bodies": m.rigid_bodies.len(),
+                "joints": m.joints.len(),
+                "materials": materials,
+            });
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Commands::ImportEmd { emd, model, out } => {
+            let bytes = std::fs::read(&model)
+                .with_context(|| format!("failed to read model: {}", model.display()))?;
+            let m = pmx::parse(&bytes, &Limits::default())?;
+            let doc = EmdDocument::load(&emd)
+                .with_context(|| format!("failed to load EMD: {}", emd.display()))?;
+            let mut sidecar = MaterialSidecar::default();
+            for (idx, mat) in m.materials.iter().enumerate() {
+                if let Some(rel_fx) = doc.effect_for_subset(idx) {
+                    let fx_path = emd
+                        .parent()
+                        .map_or_else(|| PathBuf::from(rel_fx), |d| d.join(rel_fx));
+                    if let Ok(src) = std::fs::read_to_string(&fx_path) {
+                        let params = mmn_render::extract_fx_params(&src);
+                        let ov = MaterialOverride {
+                            albedo_tex: params
+                                .albedo_map
+                                .map(|p| p.to_string_lossy().to_string()),
+                            normal_tex: params
+                                .normal_map
+                                .map(|p| p.to_string_lossy().to_string()),
+                            ..Default::default()
+                        };
+                        sidecar.materials.insert(mat.name_local.clone(), ov);
+                    }
+                }
+            }
+            sidecar.save_to_path(&out)?;
+            println!(
+                "Exported {} material overrides to {}",
+                sidecar.materials.len(),
+                out.display()
+            );
+        }
+        Commands::WriteMmnmat {
+            out,
+            material,
+            preset,
+            visible,
+        } => {
+            let mut sidecar = if out.is_file() {
+                MaterialSidecar::load_from_path(&out)?
+            } else {
+                MaterialSidecar::default()
+            };
+            let entry = sidecar.materials.entry(material).or_default();
+            if preset.is_some() {
+                entry.preset = preset;
+            }
+            if visible.is_some() {
+                entry.visible = visible;
+            }
+            sidecar.save_to_path(&out)?;
+            println!("Saved .mmnmat to {}", out.display());
+        }
+        Commands::WriteMmnscene {
+            out,
+            shader,
+            shadow_strength,
+            bloom_threshold,
+            bloom_intensity,
+            fxaa,
+            exposure,
+            vignette,
+        } => {
+            let mut cfg = if out.is_file() {
+                SceneSettings::load_from_path(&out)?
+            } else {
+                SceneSettings::default()
+            };
+            if shader.is_some() {
+                cfg.shader = shader;
+            }
+            if shadow_strength.is_some() {
+                cfg.shadow_strength = shadow_strength;
+            }
+            if bloom_threshold.is_some() {
+                cfg.bloom_threshold = bloom_threshold;
+            }
+            if bloom_intensity.is_some() {
+                cfg.bloom_intensity = bloom_intensity;
+            }
+            if fxaa.is_some() {
+                cfg.fxaa = fxaa;
+            }
+            if exposure.is_some() {
+                cfg.exposure = exposure;
+            }
+            if vignette.is_some() {
+                cfg.vignette = vignette;
+            }
+            cfg.save_to_path(&out)?;
+            println!("Saved .mmnscene to {}", out.display());
         }
     }
     Ok(())
@@ -575,6 +769,7 @@ fn run_offline_render(
     shader_spec: &str,
     emd_path: Option<&std::path::Path>,
     mmnmat_path: Option<&std::path::Path>,
+    scene_path: Option<&std::path::Path>,
     width: u32,
     height: u32,
     fps: u32,
@@ -713,8 +908,19 @@ fn run_offline_render(
 
     let ctx = RenderContext::new_headless()?;
     let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let scene_cfg = scene_path
+        .map(SceneSettings::load_from_path)
+        .transpose()
+        .context("failed to load .mmnscene")?;
+    let effective_shader = scene_cfg
+        .as_ref()
+        .and_then(|s| s.shader.as_deref())
+        .unwrap_or(shader_spec);
+    if let Some(cfg) = &scene_cfg {
+        renderer.apply_scene_settings(cfg);
+    }
     renderer
-        .apply_shader_spec(&ctx, shader_spec)
+        .apply_shader_spec(&ctx, effective_shader)
         .map_err(|e| anyhow::anyhow!(e))?;
     let gpu_scene = renderer.upload_scene(&ctx, &render_scene);
     let aspect = width as f32 / height.max(1) as f32;
