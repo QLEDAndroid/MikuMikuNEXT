@@ -89,19 +89,19 @@ impl LookDevPanel {
                     // === SCENE SECTION ===
                     if self.tab == LookDevTab::Scene {
                         ui.label(egui::RichText::new("SCENE").strong());
-                    egui::ComboBox::from_label("Shader Pack")
-                        .selected_text(current_shader.as_str())
-                        .show_ui(ui, |ui| {
-                            for &pack in SHADER_PACKS {
-                                if ui
-                                    .selectable_label(current_shader.as_str() == pack, pack)
-                                    .clicked()
-                                {
-                                    *current_shader = pack.to_string();
-                                    self.pending_shader = Some(pack.to_string());
+                        egui::ComboBox::from_label("Shader Pack")
+                            .selected_text(current_shader.as_str())
+                            .show_ui(ui, |ui| {
+                                for &pack in SHADER_PACKS {
+                                    if ui
+                                        .selectable_label(current_shader.as_str() == pack, pack)
+                                        .clicked()
+                                    {
+                                        *current_shader = pack.to_string();
+                                        self.pending_shader = Some(pack.to_string());
+                                    }
                                 }
-                            }
-                        });
+                            });
                     }
 
                     if self.tab == LookDevTab::Lighting {
