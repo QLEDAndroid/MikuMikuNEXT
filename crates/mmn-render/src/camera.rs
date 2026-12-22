@@ -59,7 +59,18 @@ impl OrbitCamera {
     }
 
     pub fn view_matrix(&self) -> Mat4 {
-        let base = Mat4::look_at_lh(self.eye_position(), self.target, Vec3::Y);
+        let base = if self.distance.abs() < 1e-4 {
+            // Free/zero-distance VMD camera: eye sits at `target`, looking along forward vector.
+            let cos_p = self.pitch.cos();
+            let forward = Vec3::new(
+                -cos_p * self.yaw.sin(),
+                -self.pitch.sin(),
+                cos_p * self.yaw.cos(),
+            );
+            Mat4::look_at_lh(self.target, self.target + forward, Vec3::Y)
+        } else {
+            Mat4::look_at_lh(self.eye_position(), self.target, Vec3::Y)
+        };
         if self.roll.abs() > 1e-6 {
             Mat4::from_rotation_z(-self.roll) * base
         } else {
@@ -168,7 +179,7 @@ impl VmdCameraTrack {
 
         OrbitCamera {
             target: Vec3::new(tx, ty, tz),
-            distance: dist.abs().max(0.5),
+            distance: if dist.abs() < 1e-4 { 0.0 } else { dist.abs() },
             yaw: ry,
             // MMD VMD camera pitch (`rx`) uses opposite sign to OrbitCamera's elevation angle:
             // negative `rx` raises the eye above target (looking down), positive `rx` lowers it.
@@ -256,5 +267,24 @@ mod tests {
             up_cam.eye_position().y,
             up_cam.target.y
         );
+    }
+
+    #[test]
+    fn vmd_camera_zero_distance_produces_finite_view_matrix() {
+        let mut f0 = cam_key(0, -29.05, 0.0, 30);
+        f0.position = [-29.05, 4.51, 19.08];
+        f0.rotation = [6.1_f32.to_radians(), (-51.2_f32).to_radians(), 0.0];
+        let mut f179 = cam_key(179, 23.61, 0.0, 30);
+        f179.position = [23.61, 8.82, 44.87];
+        f179.rotation = [36.6_f32.to_radians(), (-178.8_f32).to_radians(), 0.0];
+        let track = VmdCameraTrack::from_frames(vec![f0, f179]);
+
+        let c0 = track.sample(0.0, 16.0 / 9.0, OrbitCamera::default());
+        assert_eq!(c0.distance, 0.0);
+        assert!(c0.view_matrix().is_finite());
+
+        let c179 = track.sample(179.0, 16.0 / 9.0, OrbitCamera::default());
+        assert_eq!(c179.distance, 0.0);
+        assert!(c179.view_matrix().is_finite());
     }
 }
