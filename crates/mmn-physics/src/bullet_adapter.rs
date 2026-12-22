@@ -557,6 +557,36 @@ impl BulletPhysicsRig {
                             }
                         }
                     }
+                } else if let Some(parent_idx) = bones[bone_idx].parent {
+                    // Hard parent-bone drift guard for `mode == 1` dynamic bones:
+                    // prevents orphan, unlinked, or pinched vest/skirt/tie bodies from
+                    // ever stretching across the screen after teleports or fast spins.
+                    if parent_idx < state.world_matrices.len() {
+                        let local_bind_offset =
+                            bones[bone_idx].bind_position - bones[parent_idx].bind_position;
+                        let anchored = state.world_matrices[parent_idx]
+                            * Mat4::from_translation(local_bind_offset);
+                        let bone_pos = bone_mmd_world.w_axis.truncate();
+                        let anchored_pos = anchored.w_axis.truncate();
+                        let max_drift = (local_bind_offset.length() * 0.6 + 1.8).max(2.2);
+                        if !bone_pos.is_finite() || (bone_pos - anchored_pos).length() > max_drift {
+                            bone_mmd_world.w_axis = anchored.w_axis;
+                            let clamped_body = bone_mmd_world * body.body_in_bone;
+                            if clamped_body.is_finite() {
+                                let pa = mmd_to_bt_pos(clamped_body.w_axis.truncate()).to_array();
+                                let ra = br.to_array();
+                                unsafe {
+                                    mmn_bullet_world_set_body_transform(
+                                        self.world.as_ptr(),
+                                        body.bt_idx,
+                                        pa.as_ptr(),
+                                        ra.as_ptr(),
+                                        true,
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if !bone_mmd_world.is_finite() {
