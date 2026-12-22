@@ -120,6 +120,8 @@ struct App {
     shader_spec: String,
     playing: bool,
     current_frame: f32,
+    playback_accum_secs: f64,
+    playback_started: Option<Instant>,
     last_tick: Option<Instant>,
     fps_timer: f32,
     fps_frames: u32,
@@ -174,6 +176,8 @@ impl App {
             shader_spec,
             playing,
             current_frame: 0.0,
+            playback_accum_secs: 0.0,
+            playback_started: playing.then(Instant::now),
             last_tick: None,
             fps_timer: 0.0,
             fps_frames: 0,
@@ -213,9 +217,23 @@ impl App {
         let prev_frame = self.current_frame;
         let mut looped = false;
         if self.playing && self.max_frame > 0 {
-            self.current_frame = (self.current_frame + dt * 30.0) % (self.max_frame as f32 + 1.0);
-            if self.current_frame < prev_frame {
+            let elapsed_secs = if let Some(audio) = &self.audio_player {
+                audio.position_secs()
+            } else {
+                self.playback_accum_secs
+                    + self
+                        .playback_started
+                        .map_or(0.0, |t| t.elapsed().as_secs_f64())
+            };
+            let span = self.max_frame as f32 + 1.0;
+            self.current_frame = (elapsed_secs * 30.0) as f32 % span;
+            if self.current_frame + 1.0 < prev_frame {
                 looped = true;
+                self.playback_accum_secs = 0.0;
+                self.playback_started = Some(Instant::now());
+                if let Some(audio) = &mut self.audio_player {
+                    audio.restart(true);
+                }
             }
         }
 
@@ -313,7 +331,9 @@ impl App {
 
     fn reset_to_frame_zero(&mut self) {
         self.current_frame = 0.0;
-        if let Some(audio) = &self.audio_player {
+        self.playback_accum_secs = 0.0;
+        self.playback_started = self.playing.then(Instant::now);
+        if let Some(audio) = &mut self.audio_player {
             audio.restart(self.playing);
         }
         for actor in &mut self.actors {
@@ -544,7 +564,12 @@ impl ApplicationHandler for App {
                         }
                         PhysicalKey::Code(KeyCode::Space) => {
                             self.playing = !self.playing;
-                            if let Some(audio) = &self.audio_player {
+                            if self.playing {
+                                self.playback_started = Some(Instant::now());
+                            } else if let Some(t) = self.playback_started.take() {
+                                self.playback_accum_secs += t.elapsed().as_secs_f64();
+                            }
+                            if let Some(audio) = &mut self.audio_player {
                                 audio.set_playing(self.playing);
                             }
                             self.last_tick = Some(Instant::now());

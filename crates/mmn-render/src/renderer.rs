@@ -777,7 +777,7 @@ impl MmdRenderer {
             shader_mode: ShaderMode::Toon,
             controller_uniforms,
             light_dir: Vec3::new(-0.5, -1.0, 0.5).normalize(),
-            bloom_threshold: 1.18,
+            bloom_threshold: 1.38,
             bloom_intensity: 0.12,
             fxaa_enabled: true,
             vignette: 0.0,

@@ -68,9 +68,11 @@ extern "C" {
         rotation_xyzw: *const f32,
         zero_velocity: bool,
     );
-    fn mmn_bullet_world_translate_all_dynamic(
+    fn mmn_bullet_world_transform_all_dynamic(
         world: *mut MmnBulletWorld,
-        delta: *const f32,
+        pivot_old: *const f32,
+        pivot_new: *const f32,
+        delta_rot_xyzw: *const f32,
         zero_velocity: bool,
     );
     fn mmn_bullet_world_get_body_transform(
@@ -154,7 +156,8 @@ pub struct BulletPhysicsRig {
     topo_order: Vec<usize>,
     bone_to_body: Vec<Option<usize>>,
     updated_scratch: Vec<bool>,
-    prev_kinematic_pos: Vec<Option<Vec3>>,
+    prev_kinematic_tf: Vec<Option<(Vec3, Quat)>>,
+    is_root_kinematic: Vec<bool>,
     initialized_pose: bool,
 }
 
@@ -311,7 +314,27 @@ impl BulletPhysicsRig {
                 }
             }
         }
-        let prev_kinematic_pos = vec![None; bodies.len()];
+        let prev_kinematic_tf = vec![None; bodies.len()];
+        let bones = skeleton.bones();
+        let is_root_kinematic: Vec<bool> = bodies
+            .iter()
+            .map(|b| {
+                if b.mode != BodyMode::Kinematic {
+                    return false;
+                }
+                let Some(bi) = b.bone_index else {
+                    return false;
+                };
+                if bi >= bones.len() {
+                    return false;
+                }
+                let name = bones[bi].name.as_str();
+                name.contains("全ての親")
+                    || name.contains("センター")
+                    || name.contains("下半身")
+                    || bones[bi].parent.is_none()
+            })
+            .collect();
         Ok(Self {
             world,
             bodies,
@@ -319,7 +342,8 @@ impl BulletPhysicsRig {
             topo_order,
             bone_to_body,
             updated_scratch: vec![false; bone_count],
-            prev_kinematic_pos,
+            prev_kinematic_tf,
+            is_root_kinematic,
             initialized_pose: false,
         })
     }
@@ -338,7 +362,7 @@ impl BulletPhysicsRig {
             let bp = mmd_to_bt_pos(pos_mmd).to_array();
             let br = mmd_to_bt_quat(rot_mmd).to_array();
             if body.mode == BodyMode::Kinematic {
-                self.prev_kinematic_pos[i] = Some(pos_mmd);
+                self.prev_kinematic_tf[i] = Some((pos_mmd, rot_mmd.normalize()));
             }
             unsafe {
                 mmn_bullet_world_set_body_transform(
@@ -361,11 +385,19 @@ impl BulletPhysicsRig {
             return;
         }
 
-        // Detect single-frame kinematic anchor teleports (> 4.0 MMD units).
-        let mut teleport_delta: Option<Vec3> = None;
-        let mut max_jump = 4.0f32;
+        // Detect single-frame full rigid teleports (|delta_pos| > 3.0 OR |delta_rot| > 60 deg)
+        // preferring root/center/pelvis kinematic bodies so dynamic cloth/hair carries cleanly.
+        const POS_THRESH: f32 = 3.0;
+        const ROT_THRESH_RAD: f32 = 60.0_f32 * std::f32::consts::PI / 180.0;
+        let has_roots = self.is_root_kinematic.iter().any(|&f| f);
+        let mut teleport: Option<(Vec3, Vec3, Quat)> = None;
+        let mut best_score = 0.0f32;
+
         for (i, body) in self.bodies.iter().enumerate() {
             if body.mode != BodyMode::Kinematic {
+                continue;
+            }
+            if has_roots && !self.is_root_kinematic[i] {
                 continue;
             }
             let Some(bi) = body.bone_index else { continue };
@@ -376,25 +408,40 @@ impl BulletPhysicsRig {
             if !bw.is_finite() {
                 continue;
             }
-            let pos_mmd = bw.w_axis.truncate();
-            if let Some(prev) = self.prev_kinematic_pos[i] {
-                let d = pos_mmd - prev;
-                let dist = d.length();
-                if dist.is_finite() && dist > max_jump {
-                    max_jump = dist;
-                    teleport_delta = Some(d);
+            let (_, rot_mmd, pos_mmd) = bw.to_scale_rotation_translation();
+            let rot_n = rot_mmd.normalize();
+            if let Some((prev_pos, prev_rot)) = self.prev_kinematic_tf[i] {
+                let d_pos = (pos_mmd - prev_pos).length();
+                let d_rot = rot_n * prev_rot.inverse();
+                let angle = d_rot.angle_between(Quat::IDENTITY);
+                if (d_pos.is_finite() && d_pos > POS_THRESH)
+                    || (angle.is_finite() && angle > ROT_THRESH_RAD)
+                {
+                    let score = d_pos + angle * 3.0;
+                    if score > best_score {
+                        best_score = score;
+                        teleport = Some((prev_pos, pos_mmd, d_rot.normalize()));
+                    }
                 }
             }
         }
 
-        if let Some(delta_mmd) = teleport_delta {
-            let db = mmd_to_bt_pos(delta_mmd).to_array();
+        if let Some((old_pos, new_pos, d_rot_mmd)) = teleport {
+            let p_old = mmd_to_bt_pos(old_pos).to_array();
+            let p_new = mmd_to_bt_pos(new_pos).to_array();
+            let q_delta = mmd_to_bt_quat(d_rot_mmd).to_array();
             unsafe {
-                mmn_bullet_world_translate_all_dynamic(self.world.as_ptr(), db.as_ptr(), true);
+                mmn_bullet_world_transform_all_dynamic(
+                    self.world.as_ptr(),
+                    p_old.as_ptr(),
+                    p_new.as_ptr(),
+                    q_delta.as_ptr(),
+                    true,
+                );
             }
         }
 
-        let is_teleport = teleport_delta.is_some();
+        let is_teleport = teleport.is_some();
         for (i, body) in self.bodies.iter().enumerate() {
             if body.mode != BodyMode::Kinematic {
                 continue;
@@ -408,9 +455,10 @@ impl BulletPhysicsRig {
                 continue;
             }
             let (_, rot_mmd, pos_mmd) = bw.to_scale_rotation_translation();
+            let rot_n = rot_mmd.normalize();
             let bp = mmd_to_bt_pos(pos_mmd).to_array();
-            let br = mmd_to_bt_quat(rot_mmd).to_array();
-            self.prev_kinematic_pos[i] = Some(pos_mmd);
+            let br = mmd_to_bt_quat(rot_n).to_array();
+            self.prev_kinematic_tf[i] = Some((pos_mmd, rot_n));
             unsafe {
                 if is_teleport {
                     mmn_bullet_world_set_body_transform(

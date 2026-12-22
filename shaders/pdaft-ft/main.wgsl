@@ -184,7 +184,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let hemi_ibl = mix(raycast.ground_color.rgb * 1.06, raycast.sky_color.rgb * 1.12, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) + softbox;
     let stage_fill = select(albedo * hemi_ibl * 0.18, vec3<f32>(0.0), cls == 5);
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
-    let color = max((diffuse + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    var color = max((diffuse + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    if cls == 0 || cls == 1 || cls == 3 {
+        // Gentle highlight roll-off keeps fold detail on bright white coats/shirts.
+        color = color / (vec3<f32>(1.0) + max(color - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.48);
+    }
     return vec4<f32>(color, alpha);
 }
 

@@ -317,24 +317,25 @@ bool mmn_bullet_world_add_joint_6dof(MmnBulletWorld *world, const MmnBulletJoint
     world->world->addConstraint(c.get(), false);
     world->constraints.push_back(std::move(c));
 
-    // Record fully linear-locked joints for post-step pinch-ejection spike guarding.
+    // Record EVERY dynamic joint for universal post-step tether clamping so no
+    // vest/skirt/tie body can ever shoot far away or spike DBVT broadphase.
     bool all_locked = true;
+    float max_lin_limit = 0.0f;
     for (int i = 0; i < 3; ++i) {
-        if (std::abs(desc->position_max[i] - desc->position_min[i]) >= 1e-4f
-            || std::abs(desc->position_min[i]) >= 1e-4f) {
+        const float span = std::abs(desc->position_max[i] - desc->position_min[i]);
+        const float abs_lim = std::max(std::abs(desc->position_min[i]), std::abs(desc->position_max[i]));
+        if (span >= 1e-4f || std::abs(desc->position_min[i]) >= 1e-4f) {
             all_locked = false;
-            break;
         }
+        max_lin_limit = std::max(max_lin_limit, abs_lim);
     }
-    if (all_locked) {
-        LockedJointClamp lc;
-        lc.body_a = desc->body_a;
-        lc.body_b = desc->body_b;
-        lc.anchor_in_a = frame_a.getOrigin();
-        lc.anchor_in_b = frame_b.getOrigin();
-        lc.max_sep = kLockedJointMaxSep;
-        world->locked_joints.push_back(lc);
-    }
+    LockedJointClamp lc;
+    lc.body_a = desc->body_a;
+    lc.body_b = desc->body_b;
+    lc.anchor_in_a = frame_a.getOrigin();
+    lc.anchor_in_b = frame_b.getOrigin();
+    lc.max_sep = all_locked ? kLockedJointMaxSep : (max_lin_limit + 0.8f);
+    world->locked_joints.push_back(lc);
     return true;
 }
 
@@ -402,6 +403,49 @@ void mmn_bullet_world_translate_all_dynamic(
         }
         btTransform tf = body->getCenterOfMassTransform();
         tf.setOrigin(tf.getOrigin() + d);
+        body->setCenterOfMassTransform(tf);
+        body->setWorldTransform(tf);
+        body->setInterpolationWorldTransform(tf);
+        if (body->getMotionState()) {
+            body->getMotionState()->setWorldTransform(tf);
+        }
+        if (zero_velocity) {
+            body->setLinearVelocity(btVector3(0.0f, 0.0f, 0.0f));
+            body->setAngularVelocity(btVector3(0.0f, 0.0f, 0.0f));
+        }
+    }
+}
+
+void mmn_bullet_world_transform_all_dynamic(
+    MmnBulletWorld *world,
+    const float pivot_old[3],
+    const float pivot_new[3],
+    const float delta_rot_xyzw[4],
+    bool zero_velocity
+) {
+    if (!world || !pivot_old || !pivot_new || !delta_rot_xyzw
+        || !is_finite3(pivot_old) || !is_finite3(pivot_new) || !is_finite4(delta_rot_xyzw)) {
+        return;
+    }
+    const btVector3 p_old(pivot_old[0], pivot_old[1], pivot_old[2]);
+    const btVector3 p_new(pivot_new[0], pivot_new[1], pivot_new[2]);
+    const btQuaternion q_delta = to_bt_quat(delta_rot_xyzw);
+    const btMatrix3x3 m_delta(q_delta);
+
+    for (auto &body : world->bodies) {
+        if (!body || body->isStaticOrKinematicObject()) {
+            continue;
+        }
+        btTransform tf = body->getCenterOfMassTransform();
+        const btVector3 rel = tf.getOrigin() - p_old;
+        tf.setOrigin(p_new + m_delta * rel);
+        btQuaternion q_new = q_delta * tf.getRotation();
+        if (q_new.length2() > 1e-12f) {
+            q_new.normalize();
+        } else {
+            q_new = btQuaternion::getIdentity();
+        }
+        tf.setRotation(q_new);
         body->setCenterOfMassTransform(tf);
         body->setWorldTransform(tf);
         body->setInterpolationWorldTransform(tf);
