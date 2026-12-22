@@ -187,6 +187,24 @@ enum Commands {
         #[arg(long)]
         vignette: Option<f32>,
     },
+    /// Audit rendered PNGs (white spec clipping / missing tex), .mmnmat sidecars, and QA reports
+    QaSuite {
+        /// Optional rendered PNG image to inspect for specular clipping / solid-white fallback
+        #[arg(long)]
+        image: Option<PathBuf>,
+        /// Optional `.mmnmat` TOML sidecar to validate (no placeholder textures, visible=false intact)
+        #[arg(long)]
+        mmnmat: Option<PathBuf>,
+        /// Optional `report.json` files emitted by `mmn qa` to enforce hard pass/fail thresholds
+        #[arg(long)]
+        report: Vec<PathBuf>,
+        /// Maximum allowed percentage of near-pure-white pixels (>=250 RGB) among foreground pixels
+        #[arg(long, default_value_t = 12.0)]
+        max_white_pct: f32,
+        /// Maximum allowed locked-joint stretch across physics reports
+        #[arg(long, default_value_t = 1.5)]
+        max_stretch: f32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -601,6 +619,115 @@ fn main() -> Result<()> {
             }
             cfg.save_to_path(&out)?;
             println!("Saved .mmnscene to {}", out.display());
+        }
+        Commands::QaSuite {
+            image,
+            mmnmat,
+            report,
+            max_white_pct,
+            max_stretch,
+        } => {
+            let mut passed = true;
+            let mut checks = Vec::new();
+
+            if let Some(img_path) = &image {
+                let img = mmn_render::image::open(img_path)
+                    .with_context(|| format!("failed to open image: {}", img_path.display()))?
+                    .to_rgb8();
+                let (w, h) = img.dimensions();
+                let c0 = img.get_pixel(0, 0).0;
+                let mut fg_count: u64 = 0;
+                let mut white_count: u64 = 0;
+                for p in img.pixels() {
+                    let [r, g, b] = p.0;
+                    let diff = (r as i32 - c0[0] as i32).abs()
+                        + (g as i32 - c0[1] as i32).abs()
+                        + (b as i32 - c0[2] as i32).abs();
+                    if diff > 24 {
+                        fg_count += 1;
+                        if r >= 250 && g >= 250 && b >= 250 {
+                            white_count += 1;
+                        }
+                    }
+                }
+                let white_pct = if fg_count > 0 {
+                    (white_count as f32 / fg_count as f32) * 100.0
+                } else {
+                    100.0
+                };
+                let ok = fg_count > 0 && white_pct <= max_white_pct;
+                if !ok {
+                    passed = false;
+                }
+                checks.push(serde_json::json!({
+                    "check": "image_pixel_audit",
+                    "path": img_path.display().to_string(),
+                    "size": format!("{w}x{h}"),
+                    "fg_pixels": fg_count,
+                    "white_clip_pct": (white_pct * 100.0).round() / 100.0,
+                    "max_white_pct": max_white_pct,
+                    "passed": ok,
+                }));
+            }
+
+            if let Some(mat_path) = &mmnmat {
+                let sidecar = MaterialSidecar::load_from_path(mat_path)
+                    .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
+                let mut bad_placeholders = Vec::new();
+                let mut hidden_count = 0usize;
+                for (name, ov) in &sidecar.materials {
+                    if ov.visible == Some(false) {
+                        hidden_count += 1;
+                    }
+                    for tex in [&ov.albedo_tex, &ov.normal_tex].into_iter().flatten() {
+                        if mmn_render::is_placeholder_fx_tex(std::path::Path::new(tex)) {
+                            bad_placeholders.push(format!("{name}:{tex}"));
+                        }
+                    }
+                }
+                let ok = bad_placeholders.is_empty();
+                if !ok {
+                    passed = false;
+                }
+                checks.push(serde_json::json!({
+                    "check": "mmnmat_sidecar_audit",
+                    "path": mat_path.display().to_string(),
+                    "entries": sidecar.materials.len(),
+                    "hidden_count": hidden_count,
+                    "placeholders": bad_placeholders,
+                    "passed": ok,
+                }));
+            }
+
+            for rp in &report {
+                let raw = std::fs::read_to_string(rp)
+                    .with_context(|| format!("failed to read report: {}", rp.display()))?;
+                let val: serde_json::Value = serde_json::from_str(&raw)?;
+                let nans = val["nan_or_inf_bones"].as_u64().unwrap_or(u64::MAX);
+                let stretch = val["max_locked_joint_stretch"].as_f64().unwrap_or(999.0) as f32;
+                let rep_pass = val["passed"].as_bool().unwrap_or(false);
+                let ok = rep_pass && nans == 0 && stretch <= max_stretch;
+                if !ok {
+                    passed = false;
+                }
+                checks.push(serde_json::json!({
+                    "check": "qa_report_audit",
+                    "path": rp.display().to_string(),
+                    "nans": nans,
+                    "stretch": stretch,
+                    "max_stretch": max_stretch,
+                    "passed": ok,
+                }));
+            }
+
+            let out = serde_json::json!({
+                "passed": passed,
+                "checks": checks,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            if !passed {
+                anyhow::bail!("qa-suite failed one or more hard thresholds");
+            }
         }
     }
     Ok(())
