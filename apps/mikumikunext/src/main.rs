@@ -1,3 +1,6 @@
+mod lookdev;
+
+use lookdev::LookDevPanel;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,6 +59,9 @@ struct GpuViewport {
     hdr_targets: mmn_render::HdrTargets,
     renderer: MmdRenderer,
     gpu_scene: GpuScene,
+    egui_ctx: egui::Context,
+    egui_state: egui_winit::State,
+    egui_renderer: egui_wgpu::Renderer,
 }
 
 type BoneKey = (u32, Vec3, Quat);
@@ -105,6 +111,7 @@ struct App {
     mmb_down: bool,
     modifiers: ModifiersState,
     last_cursor: Option<(f64, f64)>,
+    lookdev: LookDevPanel,
 }
 
 impl App {
@@ -113,6 +120,8 @@ impl App {
         motion: Option<IndexedMotion>,
         physics_enabled: bool,
         shader_spec: String,
+        scene_path: PathBuf,
+        mmnmat_path: PathBuf,
     ) -> Self {
         let aspect = 1280.0 / 720.0;
         let camera = if loaded.has_model {
@@ -153,6 +162,7 @@ impl App {
             mmb_down: false,
             modifiers: ModifiersState::empty(),
             last_cursor: None,
+            lookdev: LookDevPanel::new(scene_path, mmnmat_path),
         }
     }
 
@@ -341,6 +351,16 @@ impl ApplicationHandler for App {
             renderer.sample_count,
         );
         let hdr_targets = renderer.create_hdr_targets(&ctx.device, config.width, config.height);
+        let egui_ctx = egui::Context::default();
+        let egui_state = egui_winit::State::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            None,
+        );
+        let egui_renderer = egui_wgpu::Renderer::new(&ctx.device, config.format, None, 1, false);
         self.camera.aspect = config.width as f32 / config.height.max(1) as f32;
         self.last_tick = Some(Instant::now());
         window.request_redraw();
@@ -355,6 +375,9 @@ impl ApplicationHandler for App {
             hdr_targets,
             renderer,
             gpu_scene,
+            egui_ctx,
+            egui_state,
+            egui_renderer,
         });
         self.update_window_title();
     }
@@ -362,6 +385,19 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if self.viewport.is_none() {
             return;
+        }
+
+        if self.lookdev.open {
+            let consumed = {
+                let vp = self.viewport.as_mut().expect("viewport checked");
+                vp.egui_state.on_window_event(&vp.window, &event).consumed
+            };
+            if consumed {
+                if let Some(vp) = &self.viewport {
+                    vp.window.request_redraw();
+                }
+                return;
+            }
         }
 
         match event {
@@ -470,6 +506,9 @@ impl ApplicationHandler for App {
                         PhysicalKey::Code(KeyCode::Home) => {
                             self.reset_to_frame_zero();
                         }
+                        PhysicalKey::Code(KeyCode::F2) => {
+                            self.lookdev.open = !self.lookdev.open;
+                        }
                         _ => {}
                     }
                     if let Some(vp) = &self.viewport {
@@ -523,6 +562,75 @@ impl ApplicationHandler for App {
                             &self.camera,
                             Some(&vp.hdr_targets),
                         );
+                        if self.lookdev.open {
+                            let raw_input = vp.egui_state.take_egui_input(&vp.window);
+                            let full_output = vp.egui_ctx.run(raw_input, |ctx| {
+                                self.lookdev.draw(
+                                    ctx,
+                                    &mut self.shader_spec,
+                                    &mut vp.renderer,
+                                    &mut self.scene,
+                                );
+                            });
+                            vp.egui_state
+                                .handle_platform_output(&vp.window, full_output.platform_output);
+                            let tris = vp
+                                .egui_ctx
+                                .tessellate(full_output.shapes, full_output.pixels_per_point);
+                            for (id, delta) in &full_output.textures_delta.set {
+                                vp.egui_renderer.update_texture(
+                                    &vp.ctx.device,
+                                    &vp.ctx.queue,
+                                    *id,
+                                    delta,
+                                );
+                            }
+                            let screen_desc = egui_wgpu::ScreenDescriptor {
+                                size_in_pixels: [vp.config.width, vp.config.height],
+                                pixels_per_point: full_output.pixels_per_point,
+                            };
+                            vp.egui_renderer.update_buffers(
+                                &vp.ctx.device,
+                                &vp.ctx.queue,
+                                &mut encoder,
+                                &tris,
+                                &screen_desc,
+                            );
+                            {
+                                let rpass =
+                                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                        label: Some("mmn-egui-lookdev-pass"),
+                                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                            view: &color_view,
+                                            resolve_target: None,
+                                            ops: wgpu::Operations {
+                                                load: wgpu::LoadOp::Load,
+                                                store: wgpu::StoreOp::Store,
+                                            },
+                                        })],
+                                        depth_stencil_attachment: None,
+                                        timestamp_writes: None,
+                                        occlusion_query_set: None,
+                                    });
+                                let mut rpass_static = rpass.forget_lifetime();
+                                vp.egui_renderer
+                                    .render(&mut rpass_static, &tris, &screen_desc);
+                            }
+                            for id in &full_output.textures_delta.free {
+                                vp.egui_renderer.free_texture(id);
+                            }
+                            if let Some(pack) = self.lookdev.pending_shader.take() {
+                                if let Err(err) = vp.renderer.apply_shader_spec(&vp.ctx, &pack) {
+                                    self.lookdev.status = format!("Shader error: {err}");
+                                } else {
+                                    self.lookdev.status = format!("Shader: {pack}");
+                                }
+                            }
+                            if self.lookdev.mat_dirty {
+                                vp.gpu_scene = vp.renderer.upload_scene(&vp.ctx, &self.scene);
+                                self.lookdev.mat_dirty = false;
+                            }
+                        }
                         vp.ctx.queue.submit(Some(encoder.finish()));
                         frame.present();
                     }
@@ -914,9 +1022,28 @@ fn main() -> Result<()> {
     } else {
         args.shader
     };
+    let scene_out_path = args.scene.clone().unwrap_or_else(|| {
+        args.model
+            .as_ref()
+            .map(|p| p.with_extension("mmnscene"))
+            .unwrap_or_else(|| PathBuf::from("studio.mmnscene"))
+    });
+    let mmnmat_out_path = args.mmnmat.clone().unwrap_or_else(|| {
+        args.model
+            .as_ref()
+            .map(|p| p.with_extension("mmnmat"))
+            .unwrap_or_else(|| PathBuf::from("materials.mmnmat"))
+    });
     let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
     let event_loop = EventLoop::new()?;
-    let mut app = App::new(loaded, motion, args.physics, effective_shader);
+    let mut app = App::new(
+        loaded,
+        motion,
+        args.physics,
+        effective_shader,
+        scene_out_path,
+        mmnmat_out_path,
+    );
     event_loop.run_app(&mut app)?;
     Ok(())
 }
