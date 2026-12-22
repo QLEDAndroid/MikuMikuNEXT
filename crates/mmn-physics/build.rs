@@ -22,7 +22,10 @@ fn main() {
         jolt_build_dir.display()
     );
     assert!(
-        bullet_src_dir.join("LinearMath").join("btVector3.h").exists(),
+        bullet_src_dir
+            .join("LinearMath")
+            .join("btVector3.h")
+            .exists(),
         "vendor/bullet3/src/LinearMath/btVector3.h not found at {}",
         bullet_src_dir.display()
     );
