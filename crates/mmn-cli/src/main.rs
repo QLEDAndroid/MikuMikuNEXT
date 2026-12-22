@@ -1603,7 +1603,7 @@ fn run_offline_render(
                                                 if let Some(&mt) =
                                                     params.floats.get("METALNESS_MAP_VALUE")
                                                 {
-                                                    cmat.metalness_override = mt.clamp(0.0, 1.0);
+                                                    cmat.metallic_override = mt.clamp(0.0, 1.0);
                                                 }
                                             }
                                         }
