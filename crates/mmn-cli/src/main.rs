@@ -1149,7 +1149,7 @@ fn accumulate_material_morphs(
                         m.specular[i] *= 1.0 + (off.specular[i] - 1.0) * weight;
                         m.ambient[i] *= 1.0 + (off.ambient[i] - 1.0) * weight;
                     }
-                    m.shininess *= 1.0 + (off.specularity - 1.0) * weight;
+                    m.specularity *= 1.0 + (off.specularity - 1.0) * weight;
                 } else {
                     // Add: base + val * w
                     for i in 0..4 {
@@ -1160,7 +1160,7 @@ fn accumulate_material_morphs(
                         m.specular[i] = (m.specular[i] + off.specular[i] * weight).max(0.0);
                         m.ambient[i] = (m.ambient[i] + off.ambient[i] * weight).max(0.0);
                     }
-                    m.shininess = (m.shininess + off.specularity * weight).max(0.0);
+                    m.specularity = (m.specularity + off.specularity * weight).max(0.0);
                 }
             };
             for off in offsets {
