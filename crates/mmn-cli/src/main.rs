@@ -146,6 +146,9 @@ enum Commands {
         height: u32,
         #[arg(long, default_value_t = 60)]
         fps: u32,
+        /// Optional starting frame index (steps physics 0..N-1 without encoding)
+        #[arg(long, default_value_t = 0)]
+        start_frame: u32,
         /// Total output frames (auto-detected from `--motion` VMD when omitted)
         #[arg(long)]
         frames: Option<u32>,
@@ -467,6 +470,7 @@ fn main() -> Result<()> {
             width,
             height,
             fps,
+            start_frame,
             frames,
             physics,
             out,
@@ -487,6 +491,7 @@ fn main() -> Result<()> {
                 width,
                 height,
                 fps,
+                start_frame,
                 frames,
                 phys_backend,
                 &out,
@@ -1191,6 +1196,7 @@ fn run_offline_render(
     width: u32,
     height: u32,
     fps: u32,
+    start_frame: u32,
     frames_opt: Option<u32>,
     phys_backend: Option<PhysicsBackend>,
     out_path: &std::path::Path,
@@ -1366,7 +1372,7 @@ fn run_offline_render(
     let dt = 1.0 / fps as f32;
     let use_parallel = actors.len() > 1;
 
-    for frame_idx in 0..total_frames {
+    for frame_idx in 0..(start_frame + total_frames) {
         let vmd_frame = (frame_idx as f32 * (30.0 / fps as f32)).round() as u32;
         if use_parallel {
             std::thread::scope(|s| {
@@ -1408,6 +1414,10 @@ fn run_offline_render(
                     &mut actor.state,
                 );
             }
+        }
+
+        if frame_idx < start_frame {
+            continue;
         }
 
         for actor in &mut actors {
