@@ -739,6 +739,48 @@ impl RenderScene {
             material_count: other.materials.len(),
         }
     }
+
+    /// Updates only the bone matrices belonging to `slice` (for multi-actor scenes).
+    pub fn update_slice_bones(&mut self, slice: SceneSlice, skeleton: &SkeletonState) {
+        let dst_end = (slice.bone_offset + slice.bone_count).min(self.bone_matrices.len());
+        if slice.bone_offset >= dst_end {
+            return;
+        }
+        let dst = &mut self.bone_matrices[slice.bone_offset..dst_end];
+        if skeleton.skin_matrices.is_empty() {
+            dst[0] = Mat4::IDENTITY.to_cols_array_2d();
+        } else {
+            for (out, m) in dst.iter_mut().zip(skeleton.skin_matrices.iter()) {
+                *out = m.to_cols_array_2d();
+            }
+        }
+    }
+
+    /// Applies vertex morph deltas strictly inside `slice`'s vertex range.
+    pub fn apply_vertex_morphs_slice(
+        &mut self,
+        slice: SceneSlice,
+        model: &PmxModel,
+        weights: &[f32],
+    ) {
+        let v_end = (slice.vertex_offset + slice.vertex_count).min(self.morph_deltas.len());
+        if slice.vertex_offset >= v_end {
+            return;
+        }
+        let dst = &mut self.morph_deltas[slice.vertex_offset..v_end];
+        dst.fill([0.0; 4]);
+        for (morph, &raw_weight) in model.morphs.iter().zip(weights.iter()) {
+            let weight = if raw_weight.is_finite() {
+                raw_weight.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if weight <= 1e-6 {
+                continue;
+            }
+            accumulate_morph_recursive(model, morph, weight, 0, dst);
+        }
+    }
 }
 
 fn skin_to_joints_weights(skin: &PmxSkin) -> ([u32; 4], [f32; 4]) {

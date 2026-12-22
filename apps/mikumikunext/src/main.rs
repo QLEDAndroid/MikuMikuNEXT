@@ -3,7 +3,7 @@ mod lookdev;
 
 use audio::AudioPlayer;
 use lookdev::LookDevPanel;
-use mmn_render::VmdCameraTrack;
+use mmn_render::{SceneSlice, VmdCameraTrack};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,12 +29,15 @@ use winit::window::{Icon, Window, WindowId};
 #[derive(Parser)]
 #[command(name = "mikumikunext", version, about = "MikuMikuNEXT Desktop Studio")]
 struct Args {
-    /// Optional PMX/PMD model path to load at startup
+    /// Repeatable PMX/PMD model paths to load at startup
     #[arg(long)]
-    model: Option<PathBuf>,
-    /// Optional VMD motion path for live playback
+    model: Vec<PathBuf>,
+    /// Repeatable VMD motion paths (matched positionally to `--model`)
     #[arg(long)]
-    motion: Option<PathBuf>,
+    motion: Vec<PathBuf>,
+    /// Optional repeatable `x,y,z` world offsets (matched positionally to `--model`)
+    #[arg(long)]
+    offset: Vec<String>,
     /// Optional VMD camera path for live playback (toggle with `C` key)
     #[arg(long)]
     camera: Option<PathBuf>,
@@ -95,16 +98,23 @@ struct LoadedModel {
     has_model: bool,
 }
 
-struct App {
-    scene: RenderScene,
+struct Actor {
     pmx_model: Option<pmx::PmxModel>,
-    skeleton: Option<Skeleton>,
+    skeleton: Skeleton,
     skeleton_state: SkeletonState,
     ik_chains: Vec<IkChain>,
     physics_session: Option<PmxPhysicsSession>,
     motion: Option<IndexedMotion>,
     poses_buf: Vec<BonePose>,
     morph_weights_buf: Vec<f32>,
+    slice: SceneSlice,
+    offset: Vec3,
+}
+
+struct App {
+    scene: RenderScene,
+    actors: Vec<Actor>,
+    max_frame: u32,
     physics_enabled: bool,
     shader_spec: String,
     playing: bool,
@@ -130,8 +140,9 @@ struct App {
 impl App {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        loaded: LoadedModel,
-        motion: Option<IndexedMotion>,
+        scene: RenderScene,
+        actors: Vec<Actor>,
+        has_model: bool,
         camera_track: VmdCameraTrack,
         audio_player: Option<AudioPlayer>,
         physics_enabled: bool,
@@ -140,27 +151,24 @@ impl App {
         mmnmat_path: PathBuf,
     ) -> Self {
         let aspect = 1280.0 / 720.0;
-        let camera = if loaded.has_model {
+        let camera = if has_model {
             OrbitCamera {
                 aspect,
                 ..OrbitCamera::default()
             }
         } else {
-            OrbitCamera::frame_bounds(loaded.scene.bounds_min, loaded.scene.bounds_max, aspect)
+            OrbitCamera::frame_bounds(scene.bounds_min, scene.bounds_max, aspect)
         };
-        let bone_len = loaded.skeleton.as_ref().map_or(0, Skeleton::len);
-        let morph_len = loaded.pmx_model.as_ref().map_or(0, |m| m.morphs.len());
-        let playing = motion.is_some();
+        let max_frame = actors
+            .iter()
+            .filter_map(|a| a.motion.as_ref().map(|m| m.max_frame))
+            .max()
+            .unwrap_or(0);
+        let playing = actors.iter().any(|a| a.motion.is_some());
         Self {
-            scene: loaded.scene,
-            pmx_model: loaded.pmx_model,
-            skeleton: loaded.skeleton,
-            skeleton_state: loaded.skeleton_state,
-            ik_chains: loaded.ik_chains,
-            physics_session: loaded.physics_session,
-            motion,
-            poses_buf: vec![BonePose::default(); bone_len],
-            morph_weights_buf: vec![0.0; morph_len],
+            scene,
+            actors,
+            max_frame,
             physics_enabled,
             shader_spec,
             playing,
@@ -197,77 +205,100 @@ impl App {
     }
 
     fn evaluate_and_step(&mut self, dt: f32) {
-        let Some(skeleton) = &self.skeleton else {
+        if self.actors.is_empty() {
             return;
-        };
+        }
 
         let prev_frame = self.current_frame;
         let mut looped = false;
-        if self.playing {
-            if let Some(m) = &self.motion {
-                if m.max_frame > 0 {
-                    self.current_frame =
-                        (self.current_frame + dt * 30.0) % (m.max_frame as f32 + 1.0);
-                    if self.current_frame < prev_frame {
-                        looped = true;
-                    }
-                }
+        if self.playing && self.max_frame > 0 {
+            self.current_frame =
+                (self.current_frame + dt * 30.0) % (self.max_frame as f32 + 1.0);
+            if self.current_frame < prev_frame {
+                looped = true;
             }
         }
 
-        if let Some(m) = &self.motion {
-            sample_indexed_bones(&m.bone_tracks, self.current_frame, &mut self.poses_buf);
-            sample_indexed_morphs(
-                &m.morph_tracks,
-                self.current_frame,
-                &mut self.morph_weights_buf,
-            );
-        } else {
-            self.poses_buf.fill(BonePose::default());
-        }
+        let frame = self.current_frame;
+        let physics_enabled = self.physics_enabled;
+        let step_dt = dt.clamp(1.0 / 240.0, 1.0 / 30.0);
+        let collision_steps = if step_dt > 1.0 / 50.0 { 2 } else { 1 };
+        let t_phys = Instant::now();
+        let any_phys = physics_enabled && self.actors.iter().any(|a| a.physics_session.is_some());
 
-        if self.physics_enabled {
-            if let Some(sess) = &mut self.physics_session {
-                let t_phys = Instant::now();
-                let _ = skeleton.evaluate_fk_and_ik_into(
-                    &self.poses_buf,
-                    &self.ik_chains,
-                    &mut self.skeleton_state,
-                    false,
-                );
-                if looped {
-                    sess.reset_to_pose(&self.skeleton_state);
-                } else {
-                    let step_dt = dt.clamp(1.0 / 240.0, 1.0 / 30.0);
-                    let collision_steps = if step_dt > 1.0 / 50.0 { 2 } else { 1 };
-                    sess.step_and_sync(
-                        skeleton,
-                        &mut self.skeleton_state,
-                        step_dt,
-                        collision_steps,
-                    );
-                }
-                self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
+        let step_actor = |actor: &mut Actor| {
+            if let Some(m) = &actor.motion {
+                sample_indexed_bones(&m.bone_tracks, frame, &mut actor.poses_buf);
+                sample_indexed_morphs(&m.morph_tracks, frame, &mut actor.morph_weights_buf);
             } else {
-                let _ = skeleton.evaluate_fk_and_ik_into(
-                    &self.poses_buf,
-                    &self.ik_chains,
-                    &mut self.skeleton_state,
-                    true,
-                );
-                self.last_phys_ms = 0.0;
+                actor.poses_buf.fill(BonePose::default());
             }
-        } else {
-            let _ = skeleton.evaluate_fk_and_ik_into(
-                &self.poses_buf,
-                &self.ik_chains,
-                &mut self.skeleton_state,
+            if !actor.poses_buf.is_empty() {
+                actor.poses_buf[0].translation += actor.offset;
+            }
+            if physics_enabled {
+                if let Some(sess) = &mut actor.physics_session {
+                    let _ = actor.skeleton.evaluate_fk_and_ik_into(
+                        &actor.poses_buf,
+                        &actor.ik_chains,
+                        &mut actor.skeleton_state,
+                        false,
+                    );
+                    if looped {
+                        sess.reset_to_pose(&actor.skeleton_state);
+                    } else {
+                        sess.step_and_sync(
+                            &actor.skeleton,
+                            &mut actor.skeleton_state,
+                            step_dt,
+                            collision_steps,
+                        );
+                    }
+                    return;
+                }
+            }
+            let _ = actor.skeleton.evaluate_fk_and_ik_into(
+                &actor.poses_buf,
+                &actor.ik_chains,
+                &mut actor.skeleton_state,
                 true,
             );
-            self.last_phys_ms = 0.0;
-        }
+        };
 
-        self.scene.update_skeleton(&self.skeleton_state);
+        if self.actors.len() > 1 && any_phys {
+            std::thread::scope(|s| {
+                for actor in &mut self.actors {
+                    s.spawn(move || step_actor(actor));
+                }
+            });
+        } else {
+            for actor in &mut self.actors {
+                step_actor(actor);
+            }
+        }
+        self.last_phys_ms = if any_phys {
+            t_phys.elapsed().as_secs_f32() * 1000.0
+        } else {
+            0.0
+        };
+
+        let mut any_morphs = false;
+        for actor in &self.actors {
+            self.scene
+                .update_slice_bones(actor.slice, &actor.skeleton_state);
+            let has_m = actor
+                .motion
+                .as_ref()
+                .is_some_and(|m| !m.morph_tracks.is_empty());
+            if let (Some(pmx), true) = (&actor.pmx_model, has_m) {
+                self.scene.apply_vertex_morphs_slice(
+                    actor.slice,
+                    pmx,
+                    &actor.morph_weights_buf,
+                );
+                any_morphs = true;
+            }
+        }
 
         if self.use_vmd_camera && !self.camera_track.is_empty() {
             self.camera = self.camera_track.sample(
@@ -277,17 +308,12 @@ impl App {
             );
         }
 
-        let has_morphs = self
-            .motion
-            .as_ref()
-            .is_some_and(|m| !m.morph_tracks.is_empty());
-        if let (Some(pmx), true) = (&self.pmx_model, has_morphs) {
-            self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
-            if let Some(vp) = &self.viewport {
+        if let Some(vp) = &self.viewport {
+            if any_morphs {
                 vp.gpu_scene.update_pose(&vp.ctx.queue, &self.scene);
+            } else {
+                vp.gpu_scene.update_bones(&vp.ctx.queue, &self.scene);
             }
-        } else if let Some(vp) = &self.viewport {
-            vp.gpu_scene.update_bones(&vp.ctx.queue, &self.scene);
         }
     }
 
@@ -296,38 +322,45 @@ impl App {
         if let Some(audio) = &self.audio_player {
             audio.restart(self.playing);
         }
-        if let Some(skeleton) = &self.skeleton {
-            if let Some(m) = &self.motion {
-                sample_indexed_bones(&m.bone_tracks, 0.0, &mut self.poses_buf);
-                sample_indexed_morphs(&m.morph_tracks, 0.0, &mut self.morph_weights_buf);
+        for actor in &mut self.actors {
+            if let Some(m) = &actor.motion {
+                sample_indexed_bones(&m.bone_tracks, 0.0, &mut actor.poses_buf);
+                sample_indexed_morphs(&m.morph_tracks, 0.0, &mut actor.morph_weights_buf);
             } else {
-                self.poses_buf.fill(BonePose::default());
-                self.morph_weights_buf.fill(0.0);
+                actor.poses_buf.fill(BonePose::default());
+                actor.morph_weights_buf.fill(0.0);
             }
-            let _ = skeleton.evaluate_fk_and_ik_into(
-                &self.poses_buf,
-                &self.ik_chains,
-                &mut self.skeleton_state,
+            if !actor.poses_buf.is_empty() {
+                actor.poses_buf[0].translation += actor.offset;
+            }
+            let _ = actor.skeleton.evaluate_fk_and_ik_into(
+                &actor.poses_buf,
+                &actor.ik_chains,
+                &mut actor.skeleton_state,
                 true,
             );
-            if let Some(sess) = &mut self.physics_session {
-                sess.reset_to_pose(&self.skeleton_state);
+            if let Some(sess) = &mut actor.physics_session {
+                sess.reset_to_pose(&actor.skeleton_state);
             }
-            self.scene.update_skeleton(&self.skeleton_state);
-
-            if self.use_vmd_camera && !self.camera_track.is_empty() {
-                self.camera = self.camera_track.sample(
-                    self.current_frame,
-                    self.camera.aspect,
-                    self.default_camera,
+            self.scene
+                .update_slice_bones(actor.slice, &actor.skeleton_state);
+            if let (Some(pmx), Some(_)) = (&actor.pmx_model, &actor.motion) {
+                self.scene.apply_vertex_morphs_slice(
+                    actor.slice,
+                    pmx,
+                    &actor.morph_weights_buf,
                 );
             }
-            if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
-                self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
-            }
-            if let Some(vp) = &self.viewport {
-                vp.gpu_scene.update_pose(&vp.ctx.queue, &self.scene);
-            }
+        }
+        if self.use_vmd_camera && !self.camera_track.is_empty() {
+            self.camera = self.camera_track.sample(
+                self.current_frame,
+                self.camera.aspect,
+                self.default_camera,
+            );
+        }
+        if let Some(vp) = &self.viewport {
+            vp.gpu_scene.update_pose(&vp.ctx.queue, &self.scene);
         }
         self.update_window_title();
     }
@@ -543,8 +576,10 @@ impl ApplicationHandler for App {
                         PhysicalKey::Code(KeyCode::KeyP) => {
                             self.physics_enabled = !self.physics_enabled;
                             if self.physics_enabled {
-                                if let Some(sess) = &mut self.physics_session {
-                                    sess.reset_to_pose(&self.skeleton_state);
+                                for actor in &mut self.actors {
+                                    if let Some(sess) = &mut actor.physics_session {
+                                        sess.reset_to_pose(&actor.skeleton_state);
+                                    }
                                 }
                             }
                             self.update_window_title();
@@ -579,7 +614,10 @@ impl ApplicationHandler for App {
                     self.update_window_title();
                 }
 
-                if self.playing || (self.physics_enabled && self.physics_session.is_some()) {
+                if self.playing
+                    || (self.physics_enabled
+                        && self.actors.iter().any(|a| a.physics_session.is_some()))
+                {
                     self.evaluate_and_step(dt);
                 }
 
@@ -1047,26 +1085,98 @@ fn sample_indexed_morphs(tracks: &[(usize, Vec<(u32, f32)>)], frame: f32, out: &
     }
 }
 
+fn parse_offset_arg(raw: Option<&str>) -> Vec3 {
+    let Some(s) = raw else {
+        return Vec3::ZERO;
+    };
+    let parts: Vec<f32> = s
+        .split(',')
+        .filter_map(|p| p.trim().parse::<f32>().ok())
+        .collect();
+    if parts.len() == 3 {
+        Vec3::new(parts[0], parts[1], parts[2])
+    } else {
+        Vec3::ZERO
+    }
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
     let phys_backend = PhysicsBackend::parse_flag(&args.physics).map_err(|e| anyhow::anyhow!(e))?;
-    let mut loaded = load_model(args.model.as_deref(), phys_backend)?;
-    if let Some(emd_path) = &args.emd {
-        let doc = EmdDocument::load(emd_path)
-            .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
-        loaded.scene.apply_emd(&doc, emd_path.parent());
+    let mut composite_scene = RenderScene::empty();
+    let mut actors: Vec<Actor> = Vec::new();
+    let has_model = !args.model.is_empty();
+
+    if has_model {
+        for (idx, model_path) in args.model.iter().enumerate() {
+            let mut loaded = load_model(Some(model_path.as_path()), phys_backend)?;
+            if idx == 0 {
+                if let Some(emd_path) = &args.emd {
+                    let doc = EmdDocument::load(emd_path)
+                        .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
+                    loaded.scene.apply_emd(&doc, emd_path.parent());
+                }
+            }
+            let auto_mmnmat = if idx == 0 { args.mmnmat.clone() } else { None }
+                .or_else(|| MaterialSidecar::discover_for_model(model_path));
+            if let Some(mat_path) = auto_mmnmat {
+                let sidecar = MaterialSidecar::load_from_path(&mat_path)
+                    .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
+                loaded.scene.apply_mmnmat(&sidecar);
+            }
+            let motion = load_indexed_motion(
+                args.motion.get(idx).map(|p| p.as_path()),
+                loaded.pmx_model.as_ref(),
+            )?;
+            let offset = parse_offset_arg(args.offset.get(idx).map(|s| s.as_str()));
+            if let Some(skeleton) = loaded.skeleton {
+                let bone_len = skeleton.len();
+                let morph_len = loaded.pmx_model.as_ref().map_or(0, |m| m.morphs.len());
+                let mut poses_buf = vec![BonePose::default(); bone_len];
+                if !poses_buf.is_empty() {
+                    poses_buf[0].translation += offset;
+                }
+                let mut state = loaded.skeleton_state;
+                let _ = skeleton.evaluate_fk_and_ik_into(
+                    &poses_buf,
+                    &loaded.ik_chains,
+                    &mut state,
+                    true,
+                );
+                if let Some(sess) = &mut loaded.physics_session {
+                    sess.reset_to_pose(&state);
+                }
+                loaded.scene.update_skeleton(&state);
+                let slice = composite_scene.append_scene(&loaded.scene);
+                actors.push(Actor {
+                    pmx_model: loaded.pmx_model,
+                    skeleton,
+                    skeleton_state: state,
+                    ik_chains: loaded.ik_chains,
+                    physics_session: loaded.physics_session,
+                    motion,
+                    poses_buf,
+                    morph_weights_buf: vec![0.0; morph_len],
+                    slice,
+                    offset,
+                });
+            } else {
+                composite_scene.append_scene(&loaded.scene);
+            }
+        }
+    } else {
+        let loaded = load_model(None, None)?;
+        composite_scene = loaded.scene;
     }
-    let auto_mmnmat = args.mmnmat.clone().or_else(|| {
-        args.model
-            .as_deref()
-            .and_then(MaterialSidecar::discover_for_model)
-    });
-    if let Some(mat_path) = auto_mmnmat {
-        let sidecar = MaterialSidecar::load_from_path(&mat_path)
-            .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
-        loaded.scene.apply_mmnmat(&sidecar);
+
+    if let Some(stage_path) = &args.stage {
+        if let Ok(stage_loaded) = load_model(Some(stage_path.as_path()), None) {
+            composite_scene.append_scene(&stage_loaded.scene);
+        }
     }
+
+    let first_model = args.model.first();
     let effective_shader = if let Some(scene_path) = &args.scene {
         let cfg = mmn_render::SceneSettings::load_from_path(scene_path)
             .with_context(|| format!("failed to load mmnscene: {}", scene_path.display()))?;
@@ -1075,22 +1185,15 @@ fn main() -> Result<()> {
         args.shader
     };
     let scene_out_path = args.scene.clone().unwrap_or_else(|| {
-        args.model
-            .as_ref()
+        first_model
             .map(|p| p.with_extension("mmnscene"))
             .unwrap_or_else(|| PathBuf::from("studio.mmnscene"))
     });
     let mmnmat_out_path = args.mmnmat.clone().unwrap_or_else(|| {
-        args.model
-            .as_ref()
+        first_model
             .map(|p| p.with_extension("mmnmat"))
             .unwrap_or_else(|| PathBuf::from("materials.mmnmat"))
     });
-    if let Some(stage_path) = &args.stage {
-        if let Ok(stage_loaded) = load_model(Some(stage_path.as_path()), None) {
-            loaded.scene.append_scene(&stage_loaded.scene);
-        }
-    }
     let camera_track = if let Some(cam_path) = &args.camera {
         let bytes = std::fs::read(cam_path)
             .with_context(|| format!("failed to read camera VMD: {}", cam_path.display()))?;
@@ -1099,15 +1202,16 @@ fn main() -> Result<()> {
     } else {
         VmdCameraTrack::default()
     };
-    let motion = load_indexed_motion(args.motion.as_deref(), loaded.pmx_model.as_ref())?;
+    let any_motion = actors.iter().any(|a| a.motion.is_some());
     let audio_player = args
         .audio
         .as_deref()
-        .and_then(|p| AudioPlayer::load(p, motion.is_some()));
+        .and_then(|p| AudioPlayer::load(p, any_motion));
     let event_loop = EventLoop::new()?;
     let mut app = App::new(
-        loaded,
-        motion,
+        composite_scene,
+        actors,
+        has_model,
         camera_track,
         audio_player,
         phys_backend.is_some(),

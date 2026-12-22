@@ -112,10 +112,18 @@ enum Commands {
     },
     /// Render a clean offline MP4 video (no QA HUD overlay) with optional camera & audio muxing
     Render {
+        /// Repeatable PMX/PMD character model paths
+        #[arg(long, required = true)]
+        model: Vec<PathBuf>,
+        /// Optional repeatable VMD motion paths (matched positionally to `--model`)
         #[arg(long)]
-        model: PathBuf,
+        motion: Vec<PathBuf>,
+        /// Optional static stage PMX/PMD model path appended to the scene
         #[arg(long)]
-        motion: Option<PathBuf>,
+        stage: Option<PathBuf>,
+        /// Optional repeatable `x,y,z` world offsets (matched positionally to `--model`)
+        #[arg(long)]
+        offset: Vec<String>,
         #[arg(long)]
         camera: Option<PathBuf>,
         #[arg(long)]
@@ -448,6 +456,8 @@ fn main() -> Result<()> {
         Commands::Render {
             model,
             motion,
+            stage,
+            offset,
             camera,
             audio,
             shader,
@@ -465,7 +475,9 @@ fn main() -> Result<()> {
                 PhysicsBackend::parse_flag(&physics).map_err(|e| anyhow::anyhow!(e))?;
             run_offline_render(
                 &model,
-                motion.as_deref(),
+                &motion,
+                stage.as_deref(),
+                &offset,
                 camera.as_deref(),
                 audio.as_deref(),
                 &shader,
@@ -1063,24 +1075,46 @@ fn build_pmd_skeleton(model: &pmd::PmdModel) -> Result<Skeleton> {
     Skeleton::new(bone_defs).context("failed to build PMD skeleton")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_offline_render(
+struct RenderActor {
+    pmx_opt: Option<pmx::PmxModel>,
+    skeleton: Skeleton,
+    ik_chains: Vec<IkChain>,
+    bone_names: Vec<String>,
+    tracks: HashMap<String, Vec<VmdKeyframe>>,
+    morph_tracks: HashMap<usize, Vec<(u32, f32)>>,
+    morph_weights: Vec<f32>,
+    phys_session: Option<PmxPhysicsSession>,
+    state: mmn_core::SkeletonState,
+    slice: mmn_render::SceneSlice,
+    offset: Vec3,
+}
+
+fn parse_offset_vec(raw: Option<&str>) -> Vec3 {
+    let Some(s) = raw else {
+        return Vec3::ZERO;
+    };
+    let parts: Vec<f32> = s
+        .split(',')
+        .filter_map(|p| p.trim().parse::<f32>().ok())
+        .collect();
+    if parts.len() == 3 {
+        Vec3::new(parts[0], parts[1], parts[2])
+    } else {
+        Vec3::ZERO
+    }
+}
+
+fn load_model_scene(
     model_path: &std::path::Path,
-    motion_path: Option<&std::path::Path>,
-    camera_path: Option<&std::path::Path>,
-    audio_path: Option<&std::path::Path>,
-    shader_spec: &str,
     emd_path: Option<&std::path::Path>,
     mmnmat_path: Option<&std::path::Path>,
-    scene_path: Option<&std::path::Path>,
-    width: u32,
-    height: u32,
-    fps: u32,
-    frames_opt: Option<u32>,
-    phys_backend: Option<PhysicsBackend>,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    let fps = fps.max(1);
+) -> Result<(
+    Option<pmx::PmxModel>,
+    Skeleton,
+    Vec<IkChain>,
+    Vec<String>,
+    RenderScene,
+)> {
     let model_bytes = std::fs::read(model_path)
         .with_context(|| format!("failed to read model: {}", model_path.display()))?;
     let ext = model_path
@@ -1127,41 +1161,127 @@ fn run_offline_render(
         render_scene.apply_mmnmat(&sidecar);
     }
 
-    let (tracks, morph_tracks, max_vmd_frame) = if let Some(mpath) = motion_path {
-        let vmd_bytes = std::fs::read(mpath)
-            .with_context(|| format!("failed to read VMD: {}", mpath.display()))?;
-        let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())?;
-        let max_f = vmd_model
-            .bone_frames
-            .iter()
-            .map(|k| k.frame)
-            .chain(vmd_model.morph_frames.iter().map(|k| k.frame))
-            .max()
-            .unwrap_or(0);
-        let btracks = build_vmd_tracks(&vmd_model);
-        let morph_lookup: HashMap<&str, usize> = pmx_opt
-            .as_ref()
-            .map(|m| {
-                m.morphs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, mf)| (mf.name_local.as_str(), i))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut mtracks: HashMap<usize, Vec<(u32, f32)>> = HashMap::new();
-        for kf in &vmd_model.morph_frames {
-            if let Some(&idx) = morph_lookup.get(kf.name.as_str()) {
-                mtracks.entry(idx).or_default().push((kf.frame, kf.weight));
+    Ok((pmx_opt, skeleton, ik_chains, bone_names, render_scene))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_offline_render(
+    model_paths: &[PathBuf],
+    motion_paths: &[PathBuf],
+    stage_path: Option<&std::path::Path>,
+    offsets: &[String],
+    camera_path: Option<&std::path::Path>,
+    audio_path: Option<&std::path::Path>,
+    shader_spec: &str,
+    emd_path: Option<&std::path::Path>,
+    mmnmat_path: Option<&std::path::Path>,
+    scene_path: Option<&std::path::Path>,
+    width: u32,
+    height: u32,
+    fps: u32,
+    frames_opt: Option<u32>,
+    phys_backend: Option<PhysicsBackend>,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    let fps = fps.max(1);
+    let mut composite_scene = RenderScene::empty();
+    let mut actors: Vec<RenderActor> = Vec::with_capacity(model_paths.len());
+    let mut max_vmd_frame = 0u32;
+
+    for (idx, model_path) in model_paths.iter().enumerate() {
+        let ep = if idx == 0 { emd_path } else { None };
+        let mp = if idx == 0 { mmnmat_path } else { None };
+        let (pmx_opt, skeleton, ik_chains, bone_names, actor_scene) =
+            load_model_scene(model_path, ep, mp)?;
+        let offset = parse_offset_vec(offsets.get(idx).map(|s| s.as_str()));
+
+        let motion_path = motion_paths.get(idx);
+        let (tracks, morph_tracks, this_max_f) = if let Some(mpath) = motion_path {
+            let vmd_bytes = std::fs::read(mpath)
+                .with_context(|| format!("failed to read VMD: {}", mpath.display()))?;
+            let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())?;
+            let max_f = vmd_model
+                .bone_frames
+                .iter()
+                .map(|k| k.frame)
+                .chain(vmd_model.morph_frames.iter().map(|k| k.frame))
+                .max()
+                .unwrap_or(0);
+            let btracks = build_vmd_tracks(&vmd_model);
+            let morph_lookup: HashMap<&str, usize> = pmx_opt
+                .as_ref()
+                .map(|m| {
+                    m.morphs
+                        .iter()
+                        .enumerate()
+                        .map(|(i, mf)| (mf.name_local.as_str(), i))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut mtracks: HashMap<usize, Vec<(u32, f32)>> = HashMap::new();
+            for kf in &vmd_model.morph_frames {
+                if let Some(&midx) = morph_lookup.get(kf.name.as_str()) {
+                    mtracks.entry(midx).or_default().push((kf.frame, kf.weight));
+                }
             }
+            for keys in mtracks.values_mut() {
+                keys.sort_by_key(|(f, _)| *f);
+            }
+            (btracks, mtracks, max_f)
+        } else {
+            (HashMap::new(), HashMap::new(), 0)
+        };
+        max_vmd_frame = max_vmd_frame.max(this_max_f);
+
+        let mut phys_session = if let (Some(backend), Some(m)) = (phys_backend, &pmx_opt) {
+            if !m.rigid_bodies.is_empty() {
+                Some(PmxPhysicsSession::from_pmx(
+                    backend,
+                    &m.rigid_bodies,
+                    &m.joints,
+                    &skeleton,
+                    fps.max(60),
+                )?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let mut state = mmn_core::SkeletonState::new(skeleton.len());
+        let mut f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
+        if !f0_poses.is_empty() {
+            f0_poses[0].translation += offset;
         }
-        for keys in mtracks.values_mut() {
-            keys.sort_by_key(|(f, _)| *f);
+        skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
+        if let Some(sess) = &mut phys_session {
+            sess.reset_to_pose(&state);
         }
-        (btracks, mtracks, max_f)
-    } else {
-        (HashMap::new(), HashMap::new(), 0)
-    };
+
+        let mut slice_scene = actor_scene;
+        slice_scene.update_skeleton(&state);
+        let slice = composite_scene.append_scene(&slice_scene);
+        let morph_len = pmx_opt.as_ref().map_or(0, |m| m.morphs.len());
+        actors.push(RenderActor {
+            pmx_opt,
+            skeleton,
+            ik_chains,
+            bone_names,
+            tracks,
+            morph_tracks,
+            morph_weights: vec![0.0_f32; morph_len],
+            phys_session,
+            state,
+            slice,
+            offset,
+        });
+    }
+
+    if let Some(spath) = stage_path {
+        let (_pmx, _skel, _ik, _names, stage_scene) = load_model_scene(spath, None, None)?;
+        composite_scene.append_scene(&stage_scene);
+    }
 
     let camera_track = if let Some(cpath) = camera_path {
         let cbytes = std::fs::read(cpath)
@@ -1173,7 +1293,7 @@ fn run_offline_render(
     };
 
     let total_frames = frames_opt.unwrap_or_else(|| {
-        if motion_path.is_some() {
+        if !motion_paths.is_empty() {
             ((max_vmd_frame as f64 + 1.0) * (fps as f64 / 30.0))
                 .ceil()
                 .max(1.0) as u32
@@ -1181,29 +1301,6 @@ fn run_offline_render(
             1
         }
     });
-
-    let mut phys_session = if let (Some(backend), Some(m)) = (phys_backend, &pmx_opt) {
-        if !m.rigid_bodies.is_empty() {
-            Some(PmxPhysicsSession::from_pmx(
-                backend,
-                &m.rigid_bodies,
-                &m.joints,
-                &skeleton,
-                fps.max(60),
-            )?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    let mut state = mmn_core::SkeletonState::new(skeleton.len());
-    let f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
-    skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
-    if let Some(sess) = &mut phys_session {
-        sess.reset_to_pose(&state);
-    }
 
     let ctx = RenderContext::new_headless()?;
     let mut renderer = MmdRenderer::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -1221,10 +1318,10 @@ fn run_offline_render(
     renderer
         .apply_shader_spec(&ctx, effective_shader)
         .map_err(|e| anyhow::anyhow!(e))?;
-    let gpu_scene = renderer.upload_scene(&ctx, &render_scene);
+    let gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
     let aspect = width as f32 / height.max(1) as f32;
     let default_cam =
-        OrbitCamera::frame_bounds(render_scene.bounds_min, render_scene.bounds_max, aspect);
+        OrbitCamera::frame_bounds(composite_scene.bounds_min, composite_scene.bounds_max, aspect);
 
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -1251,47 +1348,84 @@ fn run_offline_render(
         .spawn()
         .context("failed to spawn ffmpeg for mmn render")?;
 
-    let morph_len = pmx_opt.as_ref().map_or(0, |m| m.morphs.len());
-    let mut morph_weights = vec![0.0_f32; morph_len];
     let dt = 1.0 / fps as f32;
+    let use_parallel = actors.len() > 1;
 
     for frame_idx in 0..total_frames {
         let vmd_frame = (frame_idx as f32 * (30.0 / fps as f32)).round() as u32;
-        let poses = sample_vmd_poses(&bone_names, &tracks, vmd_frame);
-        let include_after = phys_session.is_none();
-        let _ = skeleton.evaluate_fk_and_ik_into(&poses, &ik_chains, &mut state, include_after);
-        if let Some(sess) = &mut phys_session {
-            sess.step_and_sync(&skeleton, &mut state, dt, 2);
-        }
-
-        render_scene.update_skeleton(&state);
-        if let Some(m) = &pmx_opt {
-            if !morph_tracks.is_empty() {
-                morph_weights.fill(0.0);
-                for (&midx, keys) in &morph_tracks {
-                    if keys.is_empty() || midx >= morph_weights.len() {
-                        continue;
-                    }
-                    let pos = keys.partition_point(|(f, _)| *f <= vmd_frame);
-                    morph_weights[midx] = if pos == 0 {
-                        keys[0].1
-                    } else if pos >= keys.len() {
-                        keys[keys.len() - 1].1
-                    } else {
-                        let (f0, w0) = keys[pos - 1];
-                        let (f1, w1) = keys[pos];
-                        if f1 <= f0 {
-                            w1
-                        } else {
-                            let t = (vmd_frame - f0) as f32 / (f1 - f0) as f32;
-                            w0 + (w1 - w0) * t
+        if use_parallel {
+            std::thread::scope(|s| {
+                for actor in &mut actors {
+                    s.spawn(move || {
+                        let mut poses =
+                            sample_vmd_poses(&actor.bone_names, &actor.tracks, vmd_frame);
+                        if !poses.is_empty() {
+                            poses[0].translation += actor.offset;
                         }
-                    };
+                        let include_after = actor.phys_session.is_none();
+                        let _ = actor.skeleton.evaluate_fk_and_ik_into(
+                            &poses,
+                            &actor.ik_chains,
+                            &mut actor.state,
+                            include_after,
+                        );
+                        if let Some(sess) = &mut actor.phys_session {
+                            sess.step_and_sync(&actor.skeleton, &mut actor.state, dt, 2);
+                        }
+                    });
                 }
-                render_scene.apply_vertex_morphs(m, &morph_weights);
+            });
+        } else if let Some(actor) = actors.first_mut() {
+            let mut poses = sample_vmd_poses(&actor.bone_names, &actor.tracks, vmd_frame);
+            if !poses.is_empty() {
+                poses[0].translation += actor.offset;
+            }
+            let include_after = actor.phys_session.is_none();
+            let _ = actor.skeleton.evaluate_fk_and_ik_into(
+                &poses,
+                &actor.ik_chains,
+                &mut actor.state,
+                include_after,
+            );
+            if let Some(sess) = &mut actor.phys_session {
+                sess.step_and_sync(&actor.skeleton, &mut actor.state, dt, 2);
             }
         }
-        gpu_scene.update_pose(&ctx.queue, &render_scene);
+
+        for actor in &mut actors {
+            composite_scene.update_slice_bones(actor.slice, &actor.state);
+            if let Some(m) = &actor.pmx_opt {
+                if !actor.morph_tracks.is_empty() {
+                    actor.morph_weights.fill(0.0);
+                    for (&midx, keys) in &actor.morph_tracks {
+                        if keys.is_empty() || midx >= actor.morph_weights.len() {
+                            continue;
+                        }
+                        let pos = keys.partition_point(|(f, _)| *f <= vmd_frame);
+                        actor.morph_weights[midx] = if pos == 0 {
+                            keys[0].1
+                        } else if pos >= keys.len() {
+                            keys[keys.len() - 1].1
+                        } else {
+                            let (f0, w0) = keys[pos - 1];
+                            let (f1, w1) = keys[pos];
+                            if f1 <= f0 {
+                                w1
+                            } else {
+                                let t = (vmd_frame - f0) as f32 / (f1 - f0) as f32;
+                                w0 + (w1 - w0) * t
+                            }
+                        };
+                    }
+                    composite_scene.apply_vertex_morphs_slice(
+                        actor.slice,
+                        m,
+                        &actor.morph_weights,
+                    );
+                }
+            }
+        }
+        gpu_scene.update_pose(&ctx.queue, &composite_scene);
 
         let vmd_frame_f = frame_idx as f32 * (30.0 / fps as f32);
         let camera = if !camera_track.is_empty() {
