@@ -1517,11 +1517,11 @@ fn run_offline_render(
     renderer
         .apply_shader_spec(&ctx, effective_shader)
         .map_err(|e| anyhow::anyhow!(e))?;
-    let mut gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
-    let mut forced_hidden = vec![false; composite_scene.materials.len()];
+    let mut emm_fx_hidden = vec![false; composite_scene.materials.len()];
     if let Some(emm_p) = emm_path {
         if let Ok(emm_src) = std::fs::read_to_string(emm_p) {
             let emm_doc = mmn_render::EmmDocument::parse(&emm_src);
+            let emm_dir = emm_p.parent();
             if let Some(obj_sec) = emm_doc.raw_sections.get("Object") {
                 let all_paths: Vec<&PathBuf> =
                     model_paths.iter().chain(stage_paths.iter()).collect();
@@ -1549,18 +1549,13 @@ fn run_offline_render(
                         if let Some(actor) = actors.get(ai) {
                             if model_hidden {
                                 let s = actor.slice.material_offset;
-                                let e = (s + actor.slice.material_count).min(forced_hidden.len());
-                                for f in &mut forced_hidden[s.min(e)..e] {
+                                let e = (s + actor.slice.material_count).min(emm_fx_hidden.len());
+                                for f in &mut emm_fx_hidden[s.min(e)..e] {
                                     *f = true;
                                 }
-                                gpu_scene.set_slice_hidden(
-                                    actor.slice.material_offset,
-                                    actor.slice.material_count,
-                                    true,
-                                );
                             } else {
-                                // Apply per-material `PmdN[mat].show = false` / `none` overrides.
                                 for mi in 0..actor.slice.material_count {
+                                    let gidx = actor.slice.material_offset + mi;
                                     let mat_show_key = format!("{pmd_key}[{mi}].show");
                                     let mat_fx_key = format!("{pmd_key}[{mi}]");
                                     let hide_mat = emm_doc
@@ -1572,11 +1567,47 @@ fn run_offline_render(
                                             .get(&mat_fx_key)
                                             .is_some_and(|v| v.eq_ignore_ascii_case("none"));
                                     if hide_mat {
-                                        let gidx = actor.slice.material_offset + mi;
-                                        if let Some(f) = forced_hidden.get_mut(gidx) {
+                                        if let Some(f) = emm_fx_hidden.get_mut(gidx) {
                                             *f = true;
                                         }
-                                        gpu_scene.set_slice_hidden(gidx, 1, true);
+                                        continue;
+                                    }
+                                    // Resolve `PmdN[mat] = *.fx` (absolute or relative to `.emm` dir)
+                                    // and apply parsed Raycast 2.0 PBR scalar/texture overrides.
+                                    if let Some(fx_raw) = emm_doc.effects.get(&mat_fx_key) {
+                                        let fx_path_buf = std::path::PathBuf::from(fx_raw.trim());
+                                        let resolved = if fx_path_buf.is_file() {
+                                            Some(fx_path_buf)
+                                        } else if let (Some(dir), Some(rel_idx)) = (
+                                            emm_dir,
+                                            fx_raw
+                                                .to_ascii_lowercase()
+                                                .find("\\fx\\")
+                                                .or_else(|| fx_raw.to_ascii_lowercase().find("/fx/")),
+                                        ) {
+                                            let cand = dir.join(&fx_raw[rel_idx + 1..]);
+                                            cand.is_file().then_some(cand)
+                                        } else {
+                                            None
+                                        };
+                                        if let (Some(fxp), Some(cmat)) =
+                                            (resolved, composite_scene.materials.get_mut(gidx))
+                                        {
+                                            if let Ok(fx_src) = std::fs::read_to_string(&fxp) {
+                                                let params = mmn_render::extract_fx_params(&fx_src);
+                                                if let Some(&sm) =
+                                                    params.floats.get("SMOOTHNESS_MAP_VALUE")
+                                                {
+                                                    cmat.roughness_override =
+                                                        (1.0 - sm).clamp(0.04, 1.0);
+                                                }
+                                                if let Some(&mt) =
+                                                    params.floats.get("METALNESS_MAP_VALUE")
+                                                {
+                                                    cmat.metalness_override = mt.clamp(0.0, 1.0);
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1584,6 +1615,13 @@ fn run_offline_render(
                     }
                 }
             }
+        }
+    }
+    let mut gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
+    let mut forced_hidden = emm_fx_hidden;
+    for (mi, &h) in forced_hidden.iter().enumerate() {
+        if h {
+            gpu_scene.set_slice_hidden(mi, 1, true);
         }
     }
     // Hide flat unlit volumetric-beam placeholder planes (e.g. `CZ_lightShaft`,
