@@ -1552,10 +1552,42 @@ fn run_offline_render(
                                     actor.slice.material_count,
                                     true,
                                 );
+                            } else {
+                                // Apply per-material `PmdN[mat].show = false` / `none` overrides.
+                                for mi in 0..actor.slice.material_count {
+                                    let mat_show_key = format!("{pmd_key}[{mi}].show");
+                                    let mat_fx_key = format!("{pmd_key}[{mi}]");
+                                    let hide_mat = emm_doc
+                                        .effects
+                                        .get(&mat_show_key)
+                                        .is_some_and(|v| v.eq_ignore_ascii_case("false"))
+                                        || emm_doc
+                                            .effects
+                                            .get(&mat_fx_key)
+                                            .is_some_and(|v| v.eq_ignore_ascii_case("none"));
+                                    if hide_mat {
+                                        gpu_scene.set_slice_hidden(
+                                            actor.slice.material_offset + mi,
+                                            1,
+                                            true,
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+    // Hide flat unlit volumetric-beam placeholder planes (e.g. `CZ_lightShaft`,
+    // `S1R1CZ_windowLight_02`) when rendering with Raycast so they don't appear as
+    // milky opaque trapezoids.
+    if effective_shader.eq_ignore_ascii_case("raycast") {
+        for (mi, mat) in composite_scene.materials.iter().enumerate() {
+            let lower = mat.name.to_ascii_lowercase();
+            if lower.contains("lightshaft") || lower.contains("windowlight") {
+                gpu_scene.set_slice_hidden(mi, 1, true);
             }
         }
     }
