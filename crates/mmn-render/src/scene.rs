@@ -336,6 +336,15 @@ impl RenderScene {
                 internal_toon,
                 sphere_path,
                 environment_mode,
+                normal_path: None,
+                roughness_path: None,
+                metallic_path: None,
+                ao_path: None,
+                emissive_path: None,
+                normal_strength: 1.0,
+                emissive_intensity: 0.0,
+                roughness_override: -1.0,
+                metallic_override: -1.0,
             });
             cursor = cursor.saturating_add(count);
         }
