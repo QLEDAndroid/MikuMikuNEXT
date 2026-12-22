@@ -145,9 +145,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let cel_cloth = smoothstep(-0.04, 0.10, ndotl);
     let cel_skin = smoothstep(-0.22, 0.34, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
-    let cloth_shadow = select(vec3<f32>(0.54, 0.59, 0.78), vec3<f32>(0.50, 0.60, 0.78), cls == 2);
-    let shadow_tint = select(cloth_shadow, vec3<f32>(0.84, 0.67, 0.66), cls == 1);
-    let lit_tint = select(vec3<f32>(0.92, 0.93, 0.95), vec3<f32>(0.95, 0.91, 0.89), cls == 1);
+    let cloth_shadow = select(vec3<f32>(0.38, 0.42, 0.58), vec3<f32>(0.36, 0.44, 0.58), cls == 2);
+    let shadow_tint = select(cloth_shadow, vec3<f32>(0.62, 0.46, 0.45), cls == 1);
+    let lit_tint = select(vec3<f32>(0.70, 0.72, 0.75), vec3<f32>(0.74, 0.68, 0.65), cls == 1);
     let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
     // Specular: satin sheen on tights/stockings, crisp glint on metal, Kajiya-Kay ring on hair, pinpoint on eyes.

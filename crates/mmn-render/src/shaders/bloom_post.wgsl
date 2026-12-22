@@ -32,7 +32,7 @@ fn fs_bright_extract(in: FullscreenOut) -> @location(0) vec4<f32> {
     let hdr = max(textureSample(src_tex, tex_sampler, in.uv).rgb, vec3<f32>(0.0));
     let luma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
     let threshold = post.params.w;
-    let knee = 0.25;
+    let knee = 0.20;
     let soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     let contrib = (soft * soft) / (4.0 * knee + 1e-4);
     let weight = max(luma - threshold, contrib) / max(luma, 1e-4);

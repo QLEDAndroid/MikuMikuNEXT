@@ -1187,14 +1187,14 @@ impl MmdRenderer {
         let bright_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mmn-post-bright-buf"),
             contents: bytemuck::bytes_of(&PostUniform {
-                params: [1.0 / w as f32, 1.0 / h as f32, 0.16, 0.88],
+                params: [1.0 / w as f32, 1.0 / h as f32, 0.12, 1.18],
             }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let blur_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mmn-post-blur-buf"),
             contents: bytemuck::bytes_of(&PostUniform {
-                params: [1.0 / bw as f32, 1.0 / bh as f32, 0.16, 0.88],
+                params: [1.0 / bw as f32, 1.0 / bh as f32, 0.12, 1.18],
             }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
