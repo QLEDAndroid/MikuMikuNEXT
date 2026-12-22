@@ -1113,7 +1113,7 @@ impl MmdRenderer {
             let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mmn-material-uniform"),
                 contents: bytemuck::bytes_of(&mat.to_uniform()),
-                usage: wgpu::BufferUsages::UNIFORM,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
             let (diffuse_view, diffuse_has_alpha) = mat
                 .texture_path
