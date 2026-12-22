@@ -1252,8 +1252,8 @@ fn run_offline_render(
 
         let mut state = mmn_core::SkeletonState::new(skeleton.len());
         let mut f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
-        if !f0_poses.is_empty() {
-            f0_poses[0].translation += offset;
+        if f0_poses.is_empty() {
+            f0_poses.clear();
         }
         skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
         if let Some(sess) = &mut phys_session {
@@ -1361,11 +1361,7 @@ fn run_offline_render(
             std::thread::scope(|s| {
                 for actor in &mut actors {
                     s.spawn(move || {
-                        let mut poses =
-                            sample_vmd_poses(&actor.bone_names, &actor.tracks, vmd_frame);
-                        if !poses.is_empty() {
-                            poses[0].translation += actor.offset;
-                        }
+                        let poses = sample_vmd_poses(&actor.bone_names, &actor.tracks, vmd_frame);
                         let include_after = actor.phys_session.is_none();
                         let _ = actor.skeleton.evaluate_fk_and_ik_into(
                             &poses,
@@ -1380,10 +1376,7 @@ fn run_offline_render(
                 }
             });
         } else if let Some(actor) = actors.first_mut() {
-            let mut poses = sample_vmd_poses(&actor.bone_names, &actor.tracks, vmd_frame);
-            if !poses.is_empty() {
-                poses[0].translation += actor.offset;
-            }
+            let poses = sample_vmd_poses(&actor.bone_names, &actor.tracks, vmd_frame);
             let include_after = actor.phys_session.is_none();
             let _ = actor.skeleton.evaluate_fk_and_ik_into(
                 &poses,
@@ -1397,7 +1390,7 @@ fn run_offline_render(
         }
 
         for actor in &mut actors {
-            composite_scene.update_slice_bones(actor.slice, &actor.state);
+            composite_scene.update_slice_bones_offset(actor.slice, &actor.state, actor.offset);
             if let Some(m) = &actor.pmx_opt {
                 if !actor.morph_tracks.is_empty() {
                     actor.morph_weights.fill(0.0);

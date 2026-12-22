@@ -233,9 +233,6 @@ impl App {
             } else {
                 actor.poses_buf.fill(BonePose::default());
             }
-            if !actor.poses_buf.is_empty() {
-                actor.poses_buf[0].translation += actor.offset;
-            }
             if physics_enabled {
                 if let Some(sess) = &mut actor.physics_session {
                     let _ = actor.skeleton.evaluate_fk_and_ik_into(
@@ -285,7 +282,7 @@ impl App {
         let mut any_morphs = false;
         for actor in &self.actors {
             self.scene
-                .update_slice_bones(actor.slice, &actor.skeleton_state);
+                .update_slice_bones_offset(actor.slice, &actor.skeleton_state, actor.offset);
             let has_m = actor
                 .motion
                 .as_ref()
@@ -327,9 +324,6 @@ impl App {
                 actor.poses_buf.fill(BonePose::default());
                 actor.morph_weights_buf.fill(0.0);
             }
-            if !actor.poses_buf.is_empty() {
-                actor.poses_buf[0].translation += actor.offset;
-            }
             let _ = actor.skeleton.evaluate_fk_and_ik_into(
                 &actor.poses_buf,
                 &actor.ik_chains,
@@ -340,7 +334,7 @@ impl App {
                 sess.reset_to_pose(&actor.skeleton_state);
             }
             self.scene
-                .update_slice_bones(actor.slice, &actor.skeleton_state);
+                .update_slice_bones_offset(actor.slice, &actor.skeleton_state, actor.offset);
             if let (Some(pmx), Some(_)) = (&actor.pmx_model, &actor.motion) {
                 self.scene
                     .apply_vertex_morphs_slice(actor.slice, pmx, &actor.morph_weights_buf);
@@ -1130,10 +1124,7 @@ fn main() -> Result<()> {
             if let Some(skeleton) = loaded.skeleton {
                 let bone_len = skeleton.len();
                 let morph_len = loaded.pmx_model.as_ref().map_or(0, |m| m.morphs.len());
-                let mut poses_buf = vec![BonePose::default(); bone_len];
-                if !poses_buf.is_empty() {
-                    poses_buf[0].translation += offset;
-                }
+                let poses_buf = vec![BonePose::default(); bone_len];
                 let mut state = loaded.skeleton_state;
                 let _ = skeleton.evaluate_fk_and_ik_into(
                     &poses_buf,

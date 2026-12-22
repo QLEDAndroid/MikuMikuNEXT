@@ -740,18 +740,25 @@ impl RenderScene {
         }
     }
 
-    /// Updates only the bone matrices belonging to `slice` (for multi-actor scenes).
-    pub fn update_slice_bones(&mut self, slice: SceneSlice, skeleton: &SkeletonState) {
+    /// Updates only the bone matrices belonging to `slice` (for multi-actor scenes),
+    /// applying an optional world-space translation `offset` to every bone matrix.
+    pub fn update_slice_bones_offset(
+        &mut self,
+        slice: SceneSlice,
+        skeleton: &SkeletonState,
+        offset: Vec3,
+    ) {
         let dst_end = (slice.bone_offset + slice.bone_count).min(self.bone_matrices.len());
         if slice.bone_offset >= dst_end {
             return;
         }
+        let shift = Mat4::from_translation(offset);
         let dst = &mut self.bone_matrices[slice.bone_offset..dst_end];
         if skeleton.skin_matrices.is_empty() {
-            dst[0] = Mat4::IDENTITY.to_cols_array_2d();
+            dst[0] = shift.to_cols_array_2d();
         } else {
             for (out, m) in dst.iter_mut().zip(skeleton.skin_matrices.iter()) {
-                *out = m.to_cols_array_2d();
+                *out = (shift * *m).to_cols_array_2d();
             }
         }
     }
