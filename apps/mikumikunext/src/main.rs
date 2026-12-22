@@ -210,11 +210,17 @@ impl App {
                 if looped {
                     rig.reset_to_pose(world, &self.skeleton_state);
                 } else {
-                    rig.sync_before_physics(world, &self.skeleton_state);
+                    // Match headless `mmn render`: step with real clamped dt and 2 collision steps
+                    // so fast kinematic thigh/head sweeps never tunnel past thin 8mm skirt panels.
+                    let step_dt = dt.clamp(1.0 / 240.0, 1.0 / 24.0);
+                    let substeps = if step_dt > 1.0 / 50.0 { 2 } else { 1 };
+                    let sub_dt = step_dt / substeps as f32;
+                    for _ in 0..substeps {
+                        rig.sync_before_physics_with_dt(world, &self.skeleton_state, sub_dt);
+                        world.step_with_collision_steps(sub_dt, 2);
+                        rig.clamp_locked_joints(world);
+                    }
                 }
-                // Cap live viewport physics to 1 fixed 60 Hz step per rendered frame (no spiral of death).
-                world.step_single();
-                rig.clamp_locked_joints(world);
                 rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
                 self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
             } else {

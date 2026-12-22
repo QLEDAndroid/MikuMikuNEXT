@@ -214,11 +214,11 @@ struct MmnJoltWorld {
             object_layer_pair_filter
         );
         JPH::PhysicsSettings phys_settings;
-        phys_settings.mNumVelocitySteps = 6;
-        phys_settings.mNumPositionSteps = 2;
-        phys_settings.mBaumgarte = 0.35f;
-        phys_settings.mPenetrationSlop = 0.02f;
-        phys_settings.mSpeculativeContactDistance = 0.02f;
+        phys_settings.mNumVelocitySteps = 8;
+        phys_settings.mNumPositionSteps = 4;
+        phys_settings.mBaumgarte = 0.40f;
+        phys_settings.mPenetrationSlop = 0.004f;
+        phys_settings.mSpeculativeContactDistance = 0.015f;
         physics_system.SetPhysicsSettings(phys_settings);
         physics_system.SetGravity(JPH::Vec3(0.0f, gravity_y, 0.0f));
 
@@ -328,24 +328,24 @@ bool mmn_jolt_world_add_body(
     const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
 
     JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
-    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 3.6f);
-    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 5.2f);
+    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 2.2f);
+    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 3.6f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = is_dynamic
         ? std::clamp(desc->friction, 0.0f, 0.35f)
         : std::max(0.0f, desc->friction);
     settings.mMaxLinearVelocity = 12.0f;
-    settings.mMaxAngularVelocity = 3.8f;
+    settings.mMaxAngularVelocity = 4.2f;
     settings.mAllowSleeping = false;
 
     if (is_dynamic) {
         // Clamp extreme PMX masses (e.g., 0.01g bangs or 200kg skirt hems) so joints stay stable.
-        // Scale rotational inertia for tiny 0.08-scaled hair-tip capsules so angular impulses
-        // match classic Bullet MMD feel instead of spiking as 1/r^2 during spins.
+        // Modestly scale rotational inertia for tiny 0.08-scaled hair-tip capsules without
+        // introducing spin-lag across the face/chest on fast turns.
         const float mass = std::clamp(desc->mass, 0.25f, 10.0f);
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         settings.mMassPropertiesOverride.mMass = mass;
-        settings.mInertiaMultiplier = std::clamp(0.08f / std::max(max_dim, 0.015f), 1.0f, 5.0f);
+        settings.mInertiaMultiplier = std::clamp(0.05f / std::max(max_dim, 0.015f), 1.0f, 2.5f);
     }
 
     const uint32_t sub_group =
@@ -468,8 +468,9 @@ bool mmn_jolt_world_add_joint_6dof(
                 freq,
                 0.90f
             );
-            // Cap angular motor torque so floor-resting capes/cloth flatten under 1g gravity.
-            ms.SetTorqueLimit(0.45f);
+            // Cap angular motor torque so floor-resting capes/cloth flatten under 1g gravity
+            // while still allowing skirt panels to recover from thigh pushes.
+            ms.SetTorqueLimit(0.65f);
             settings.mMotorSettings[axis] = ms;
         }
     }
