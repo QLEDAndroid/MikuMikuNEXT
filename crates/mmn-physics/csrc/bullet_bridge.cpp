@@ -278,9 +278,9 @@ void mmn_bullet_world_set_kinematic_transform(
     const btTransform tf = to_bt_transform(position, rotation_xyzw);
     auto *ms = static_cast<KinematicMotionState *>(world->motion_states[static_cast<size_t>(body_index)].get());
     ms->m_transform = tf;
-    btRigidBody *body = world->bodies[static_cast<size_t>(body_index)].get();
-    body->setWorldTransform(tf);
-    body->setInterpolationWorldTransform(tf);
+    // Do NOT overwrite body world/interpolation transforms here: Bullet3's
+    // btRigidBody::saveKinematicState computes swept linear/angular velocity
+    // from (motionState - interpolationWorldTransform) / timeStep.
 }
 
 void mmn_bullet_world_set_body_transform(
@@ -300,6 +300,9 @@ void mmn_bullet_world_set_body_transform(
     btRigidBody *body = world->bodies[static_cast<size_t>(body_index)].get();
     body->setCenterOfMassTransform(tf);
     body->setWorldTransform(tf);
+    if (zero_velocity) {
+        body->setInterpolationWorldTransform(tf);
+    }
     if (body->getMotionState()) {
         body->getMotionState()->setWorldTransform(tf);
     }
