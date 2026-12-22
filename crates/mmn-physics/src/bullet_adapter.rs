@@ -330,8 +330,13 @@ impl BulletPhysicsRig {
                 }
                 let name = bones[bi].name.as_str();
                 name.contains("全ての親")
+                    || name.contains("全ての親2")
                     || name.contains("センター")
+                    || name.contains("グルーブ")
+                    || name.contains("腰")
                     || name.contains("下半身")
+                    || name.eq_ignore_ascii_case("waist")
+                    || name.eq_ignore_ascii_case("groove")
                     || bones[bi].parent.is_none()
             })
             .collect();

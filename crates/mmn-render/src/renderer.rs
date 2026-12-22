@@ -79,6 +79,14 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
+    /// Overrides visibility (`hidden`) for a contiguous range of material indices
+    /// (used for VMD `show_ik` model visibility keyframes).
+    pub fn set_slice_hidden(&mut self, start: usize, count: usize, hidden: bool) {
+        let end = start.saturating_add(count).min(self.materials.len());
+        for mat in &mut self.materials[start.min(end)..end] {
+            mat.hidden = hidden;
+        }
+    }
     /// Updates bone skinning matrices on the GPU without reallocating buffers.
     pub fn update_bones(&self, queue: &wgpu::Queue, scene: &RenderScene) {
         let count = scene.bone_matrices.len().min(self.bone_capacity);

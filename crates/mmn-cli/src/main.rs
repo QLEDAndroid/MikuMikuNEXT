@@ -1104,10 +1104,23 @@ struct RenderActor {
     tracks: VmdTrackMap,
     morph_tracks: HashMap<usize, Vec<(u32, f32)>>,
     morph_weights: Vec<f32>,
+    visibility_keys: Vec<(u32, bool)>,
     phys_session: Option<PmxPhysicsSession>,
     state: mmn_core::SkeletonState,
     slice: mmn_render::SceneSlice,
     offset: Vec3,
+}
+
+fn visible_at(keys: &[(u32, bool)], frame: u32) -> bool {
+    if keys.is_empty() {
+        return true;
+    }
+    let pos = keys.partition_point(|(f, _)| *f <= frame);
+    if pos == 0 {
+        keys[0].1
+    } else {
+        keys[pos - 1].1
+    }
 }
 
 fn parse_offset_vec(raw: Option<&str>) -> Vec3 {
@@ -1220,7 +1233,7 @@ fn run_offline_render(
         let offset = parse_offset_vec(offsets.get(idx).map(|s| s.as_str()));
 
         let motion_path = motion_paths.get(idx);
-        let (tracks, morph_tracks, this_max_f) = if let Some(mpath) = motion_path {
+        let (tracks, morph_tracks, visibility_keys, this_max_f) = if let Some(mpath) = motion_path {
             let vmd_bytes = std::fs::read(mpath)
                 .with_context(|| format!("failed to read VMD: {}", mpath.display()))?;
             let vmd_model = vmd::parse(&vmd_bytes, &Limits::default())?;
@@ -1251,9 +1264,15 @@ fn run_offline_render(
             for keys in mtracks.values_mut() {
                 keys.sort_by_key(|(f, _)| *f);
             }
-            (btracks, mtracks, max_f)
+            let mut vis_keys: Vec<(u32, bool)> = vmd_model
+                .ik_frames
+                .iter()
+                .map(|k| (k.frame, k.display))
+                .collect();
+            vis_keys.sort_by_key(|(f, _)| *f);
+            (btracks, mtracks, vis_keys, max_f)
         } else {
-            (HashMap::new(), HashMap::new(), 0)
+            (HashMap::new(), HashMap::new(), Vec::new(), 0)
         };
         max_vmd_frame = max_vmd_frame.max(this_max_f);
 
@@ -1295,6 +1314,7 @@ fn run_offline_render(
             tracks,
             morph_tracks,
             morph_weights: vec![0.0_f32; morph_len],
+            visibility_keys,
             phys_session,
             state,
             slice,
@@ -1302,9 +1322,26 @@ fn run_offline_render(
         });
     }
 
+    let mut stage_visibility: Option<(mmn_render::SceneSlice, Vec<(u32, bool)>)> = None;
     if let Some(spath) = stage_path {
         let (_pmx, _skel, _ik, _names, stage_scene) = load_model_scene(spath, None, None)?;
-        composite_scene.append_scene(&stage_scene);
+        let stage_slice = composite_scene.append_scene(&stage_scene);
+        let sibling_vmd = spath.with_extension("vmd");
+        if sibling_vmd.is_file() {
+            if let Ok(sbytes) = std::fs::read(&sibling_vmd) {
+                if let Ok(smodel) = vmd::parse(&sbytes, &Limits::default()) {
+                    let mut vis_keys: Vec<(u32, bool)> = smodel
+                        .ik_frames
+                        .iter()
+                        .map(|k| (k.frame, k.display))
+                        .collect();
+                    vis_keys.sort_by_key(|(f, _)| *f);
+                    if !vis_keys.is_empty() {
+                        stage_visibility = Some((stage_slice, vis_keys));
+                    }
+                }
+            }
+        }
     }
 
     let (camera_track, mut light_frames) = if let Some(cpath) = camera_path {
@@ -1354,7 +1391,7 @@ fn run_offline_render(
     renderer
         .apply_shader_spec(&ctx, effective_shader)
         .map_err(|e| anyhow::anyhow!(e))?;
-    let gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
+    let mut gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
     let aspect = width as f32 / height.max(1) as f32;
     let default_cam = OrbitCamera::frame_bounds(
         composite_scene.bounds_min,
@@ -1494,6 +1531,21 @@ fn run_offline_render(
             if dir.length_squared() > 1e-6 {
                 renderer.light_dir = dir.normalize();
             }
+        }
+
+        for actor in &actors {
+            if !actor.visibility_keys.is_empty() {
+                let vis = visible_at(&actor.visibility_keys, vmd_frame);
+                gpu_scene.set_slice_hidden(
+                    actor.slice.material_offset,
+                    actor.slice.material_count,
+                    !vis,
+                );
+            }
+        }
+        if let Some((slice, vis_keys)) = &stage_visibility {
+            let vis = visible_at(vis_keys, vmd_frame);
+            gpu_scene.set_slice_hidden(slice.material_offset, slice.material_count, !vis);
         }
 
         let img = renderer.render_to_image(&ctx, &gpu_scene, &camera, width, height)?;
