@@ -67,7 +67,7 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
         return 1.0;
     }
     let slope = clamp(1.0 - max(dot(n, l), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0028;
+    let bias = raycast.sky_color.w + slope * 0.0020;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;
@@ -149,12 +149,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var rim = vec3<f32>(0.55, 0.86, 1.0) * fres * rim_gate * max(raycast.params.z, 0.25) * 2.2;
 
     if cls == 1 {
-        // Skin: soft warm peach SSS terminator + crisp key highlight.
-        let wrap = clamp((ndotl_raw + 0.45) / 1.45, 0.0, 1.0) * (0.45 + 0.55 * vis);
-        let sss = vec3<f32>(1.0, 0.42, 0.30) * exp(-pow((ndotl_raw + 0.05) * 3.5, 2.0)) * 0.45;
-        diffuse = albedo * mix(vec3<f32>(0.52, 0.28, 0.28), key_col * 0.95, wrap) + albedo * sss;
-        spec = vec3<f32>(0.18) * pow(ndoth, 22.0) * vis;
-        rim = vec3<f32>(1.0, 0.78, 0.68) * fres * rim_gate * 0.55;
+        // Skin: smooth warm peach SSS terminator without muddy self-shadow blotches.
+        let skin_vis = 0.65 + 0.35 * vis;
+        let wrap = clamp((ndotl_raw + 0.48) / 1.48, 0.0, 1.0) * skin_vis;
+        let sss = vec3<f32>(1.0, 0.50, 0.38) * exp(-pow((ndotl_raw + 0.05) * 3.2, 2.0)) * 0.36;
+        diffuse = albedo * mix(vec3<f32>(0.68, 0.48, 0.46), key_col * 0.96, wrap) + albedo * sss;
+        spec = vec3<f32>(0.12) * pow(ndoth, 20.0) * skin_vis;
+        rim = vec3<f32>(1.0, 0.80, 0.70) * fres * rim_gate * 0.45;
     } else if cls == 2 {
         // Hair: Kajiya-Kay / angel-ring specular halo preserving turquoise saturation.
         let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));

@@ -67,7 +67,7 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
         return 1.0;
     }
     let slope = clamp(1.0 - max(dot(n, l), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0028;
+    let bias = raycast.sky_color.w + slope * 0.0020;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;
@@ -126,44 +126,45 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         if env_mode == 1 {
             albedo = albedo * srgb;
         } else {
-            sphere_add = srgb * 0.65;
+            sphere_add = srgb * 0.28;
         }
     }
 
-    // Half-Lambert wrap with warm-mauve shadow floor and PCF shadow map.
+    // Half-Lambert wrap with lifted warm-mauve shadow floor (soft lower-skirt transition) and clean PCF shadow map.
     let vis = sample_shadow(in.world_pos, n, l);
+    let eff_vis = select(vis, 0.70 + 0.30 * vis, cls == 1);
     let ndotl = dot(n, l);
-    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.48 + 0.52 * vis), 0.0, 1.0), 0.80);
-    let warm_fill = select(vec3<f32>(0.46, 0.41, 0.49), vec3<f32>(0.62, 0.46, 0.46), cls == 1);
-    let key_tint = vec3<f32>(1.12, 1.06, 1.00);
+    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.68 + 0.32 * eff_vis), 0.0, 1.0), 0.72);
+    let warm_fill = select(vec3<f32>(0.54, 0.50, 0.58), vec3<f32>(0.68, 0.53, 0.52), cls == 1);
+    let key_tint = vec3<f32>(1.10, 1.05, 1.00);
     var lit = albedo * mix(warm_fill, key_tint, hl);
 
     // Warm peach skin glow.
     if cls == 1 {
-        let sss = vec3<f32>(1.0, 0.62, 0.48) * pow(clamp(1.0 - max(ndotl, 0.0), 0.0, 1.0), 1.6) * 0.32;
+        let sss = vec3<f32>(1.0, 0.62, 0.48) * pow(clamp(1.0 - max(ndotl, 0.0), 0.0, 1.0), 1.6) * 0.28;
         lit = lit + albedo * sss;
     } else if cls == 5 {
         lit = albedo;
     }
 
-    // Light-gated soft golden-white rim (disabled on eyes) & class-aware specular.
+    // Light-gated soft golden-white rim (disabled on eyes) & tightened cloth specular (no blurry stomach blob).
     let ndoth = max(dot(n, h), 0.0);
-    let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 1.9);
-    let rim_gate = smoothstep(-0.15, 0.55, ndotl) * vis;
-    let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * rim_gate * 0.25, vec3<f32>(0.0), cls == 5);
+    let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 2.1);
+    let rim_gate = smoothstep(-0.15, 0.55, ndotl) * eff_vis;
+    let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * rim_gate * 0.22, vec3<f32>(0.0), cls == 5);
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
-    let hair_sheen = mix(albedo, vec3<f32>(1.0, 0.96, 0.88), 0.55) * pow(sin_th, 22.0) * smoothstep(-0.05, 0.35, ndotl) * vis * 0.45;
-    let tights_sheen = mix(albedo, vec3<f32>(0.90, 0.92, 1.0), 0.35) * pow(ndoth, 20.0) * 0.28 * vis;
-    let spec_base = vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 16.0) * 0.35 * vis;
+    let hair_sheen = mix(albedo, vec3<f32>(1.0, 0.96, 0.88), 0.55) * pow(sin_th, 22.0) * smoothstep(-0.05, 0.35, ndotl) * vis * 0.40;
+    let tights_sheen = mix(albedo, vec3<f32>(0.90, 0.92, 1.0), 0.30) * pow(ndoth, 24.0) * 0.14 * vis;
+    let spec_base = vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 36.0) * 0.08 * vis;
     let spec_non_eye = select(select(spec_base, tights_sheen, cls == 4), hair_sheen, cls == 2);
     let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
     let hemi_ibl = mix(raycast.ground_color.rgb, raycast.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let stage_fill = select(albedo * hemi_ibl * 0.16, vec3<f32>(0.0), cls == 5);
+    let stage_fill = select(albedo * hemi_ibl * 0.18, vec3<f32>(0.0), cls == 5);
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
-    let out_rgb = max((lit + stage_fill + rim + spec * 1.2 + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    let out_rgb = max((lit + stage_fill + rim + spec + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(out_rgb, alpha);
 }
 

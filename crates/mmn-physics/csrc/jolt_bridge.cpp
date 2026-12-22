@@ -188,6 +188,7 @@ struct MmnJoltWorld {
     ObjectLayerPairFilterImpl object_layer_pair_filter;
     JPH::Ref<MmdGroupFilter> group_filter;
     JPH::PhysicsSystem physics_system;
+    std::vector<JPH::BodyID> dynamic_bodies;
     uint32_t next_group_id = 1;
 
     explicit MmnJoltWorld(float gravity_y)
@@ -323,12 +324,12 @@ bool mmn_jolt_world_add_body(
     const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
 
     JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
-    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 1.8f);
-    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 3.0f);
+    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 2.4f);
+    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 4.0f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
-    settings.mMaxLinearVelocity = 14.0f;
-    settings.mMaxAngularVelocity = 5.0f;
+    settings.mMaxLinearVelocity = 12.0f;
+    settings.mMaxAngularVelocity = 4.2f;
     settings.mAllowSleeping = false;
 
     if (is_dynamic) {
@@ -355,6 +356,10 @@ bool mmn_jolt_world_add_body(
     );
     if (id.IsInvalid()) {
         return false;
+    }
+
+    if (is_dynamic) {
+        world->dynamic_bodies.push_back(id);
     }
 
     *out_body_id = id.GetIndexAndSequenceNumber();
@@ -606,6 +611,31 @@ void mmn_jolt_world_step(MmnJoltWorld *world, float dt_seconds, int32_t collisio
     }
     const int steps = std::clamp<int32_t>(collision_steps, 1, 16);
     world->physics_system.Update(dt_seconds, steps, &world->temp_allocator, &world->job_system);
+
+    // Gentle upward-velocity and high-speed hair whip damper so light outer strands
+    // do not whip straight up into the air during spins while hanging naturally under 1g.
+    JPH::BodyInterface &bi = world->physics_system.GetBodyInterface();
+    for (const JPH::BodyID id : world->dynamic_bodies) {
+        if (id.IsInvalid() || !bi.IsAdded(id)) {
+            continue;
+        }
+        JPH::Vec3 v = bi.GetLinearVelocity(id);
+        bool modified = false;
+        if (v.GetY() > 1.2f) {
+            v.SetY(1.2f + (v.GetY() - 1.2f) * 0.65f);
+            modified = true;
+        }
+        const float speed_sq = v.LengthSq();
+        if (speed_sq > 25.0f) {
+            const float speed = std::sqrt(speed_sq);
+            const float target = 5.0f + (speed - 5.0f) * 0.75f;
+            v *= (target / speed);
+            modified = true;
+        }
+        if (modified) {
+            bi.SetLinearVelocity(id, v);
+        }
+    }
 }
 
 } // extern "C"

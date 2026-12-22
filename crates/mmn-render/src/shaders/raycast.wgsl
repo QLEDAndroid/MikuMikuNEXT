@@ -90,7 +90,7 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, normal: vec3<f32>, light_dir: vec3<f3
     }
 
     let slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0028;
+    let bias = raycast.sky_color.w + slope * 0.0020;
     let depth_ref = ndc.z - bias;
     let texel = raycast.ground_color.w;
 
@@ -180,9 +180,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     // Anime/NPR toon ramp blend (hybrid PBR + Raycast look).
+    let cls = i32(material.flags_edge_scale.w + 0.5);
     let toon_v = clamp(0.5 - 0.5 * ndotl_raw, 0.01, 0.99);
     let toon_ramp = textureSample(toon_tex, tex_sampler, vec2<f32>(0.5, toon_v)).rgb;
-    let shadow_vis = sample_shadow_pcf(in.world_pos, n, l);
+    let shadow_vis_raw = sample_shadow_pcf(in.world_pos, n, l);
+    let shadow_vis = select(shadow_vis_raw, 0.65 + 0.35 * shadow_vis_raw, cls == 1);
     let npr_factor = mix(vec3<f32>(ndotl), toon_ramp * (0.45 + 0.55 * ndotl), 0.55);
 
     // Cook-Torrance specular BRDF.

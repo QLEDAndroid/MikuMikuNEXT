@@ -448,7 +448,7 @@ impl MmdRenderer {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     strip_index_format: None,
                     front_face: wgpu::FrontFace::Cw,
-                    cull_mode: None,
+                    cull_mode: Some(wgpu::Face::Front),
                     unclipped_depth: false,
                     polygon_mode: wgpu::PolygonMode::Fill,
                     conservative: false,
@@ -460,7 +460,7 @@ impl MmdRenderer {
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState {
                         constant: 2,
-                        slope_scale: 1.5,
+                        slope_scale: 1.2,
                         clamp: 0.0,
                     },
                 }),
@@ -570,7 +570,7 @@ impl MmdRenderer {
                     controller_uniforms.rim_strength,
                     controller_uniforms.exposure,
                 ],
-                sky_color: [0.58, 0.72, 0.96, 0.0018],
+                sky_color: [0.58, 0.72, 0.96, 0.0012],
                 ground_color: [0.34, 0.24, 0.30, 1.0 / shadow_res as f32],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -842,7 +842,7 @@ impl MmdRenderer {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     strip_index_format: None,
                     front_face: wgpu::FrontFace::Cw,
-                    cull_mode: None,
+                    cull_mode: Some(wgpu::Face::Front),
                     unclipped_depth: false,
                     polygon_mode: wgpu::PolygonMode::Fill,
                     conservative: false,
@@ -854,7 +854,7 @@ impl MmdRenderer {
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState {
                         constant: 2,
-                        slope_scale: 1.5,
+                        slope_scale: 1.2,
                         clamp: 0.0,
                     },
                 }),
@@ -1392,7 +1392,7 @@ impl MmdRenderer {
                     cu.rim_strength,
                     cu.exposure,
                 ],
-                sky_color: [0.58, 0.72, 0.96, 0.0018],
+                sky_color: [0.58, 0.72, 0.96, 0.0012],
                 ground_color: [0.34, 0.24, 0.30, 1.0 / self.shadow_res as f32],
             };
             queue.write_buffer(&self.raycast_buf, 0, bytemuck::bytes_of(&ray_uniform));

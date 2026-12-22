@@ -67,7 +67,7 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
         return 1.0;
     }
     let slope = clamp(1.0 - max(dot(n, l), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0028;
+    let bias = raycast.sky_color.w + slope * 0.0020;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;
@@ -141,27 +141,28 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let has_uv2 = abs(in.uv2.x) + abs(in.uv2.y) > 1e-4;
     let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.3, 0.3), has_uv2);
 
-    // Distinct lavender cloth shadow (~0.62 luma) & warm-peach/rose skin shadow (~0.75).
+    // Distinct lavender cloth shadow (~0.62 luma) & subtle warm-peach cheek/chin skin cel shading.
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl_raw = dot(n, l);
-    let ndotl = ndotl_raw * vis + uv2_bias;
+    let eff_vis = select(vis, 0.68 + 0.32 * vis, cls == 1);
+    let ndotl = ndotl_raw * eff_vis + uv2_bias;
     let ndoth = max(dot(n, h), 0.0);
     let cel_cloth = smoothstep(-0.04, 0.08, ndotl);
-    let cel_skin = smoothstep(-0.22, 0.34, ndotl);
+    let cel_skin = smoothstep(-0.08, 0.22, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
     let cloth_shadow = select(vec3<f32>(0.41, 0.40, 0.58), vec3<f32>(0.38, 0.42, 0.60), cls == 2);
-    let shadow_col = select(cloth_shadow, vec3<f32>(0.60, 0.45, 0.48), cls == 1);
-    let lit_col = select(vec3<f32>(0.70, 0.73, 0.77), vec3<f32>(0.72, 0.66, 0.65), cls == 1);
-    let shade = select(mix(shadow_col, lit_col, cel), vec3<f32>(1.0), cls == 5);
+    let shadow_col = select(cloth_shadow, vec3<f32>(0.64, 0.48, 0.50), cls == 1);
+    let lit_col = select(vec3<f32>(0.70, 0.73, 0.77), vec3<f32>(0.78, 0.73, 0.71), cls == 1);
+    let skin_cheek_wrap = select(vec3<f32>(0.0), vec3<f32>(0.08, 0.03, 0.025) * smoothstep(0.65, 0.05, max(ndotl_raw, 0.0)), cls == 1);
+    let shade = select(mix(shadow_col, lit_col, cel) - skin_cheek_wrap, vec3<f32>(1.0), cls == 5);
 
-    // Kajiya-Kay hair ring, soft satin tights sheen, sharper metal glint, corneal pinpoint on eyes.
-    let spec_cut = smoothstep(0.82, 0.85, ndoth);
+    // Kajiya-Kay hair ring, soft satin sheen on boots/tights/cloth (no jagged chrome stripes), corneal glint on eyes.
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
-    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.65;
-    let spec_cloth = vec3<f32>(0.92, 0.98, 1.0) * spec_cut * select(0.35, 0.85, cls == 6);
-    let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.35) * pow(ndoth, 18.0) * 0.22 * vis;
+    let angel_ring = pow(sin_th, 24.0) * smoothstep(-0.05, 0.35, ndotl_raw) * vis * 0.60;
+    let spec_cloth = mix(albedo, vec3<f32>(0.90, 0.96, 1.0), 0.35) * pow(ndoth, select(12.0, 20.0, cls == 6)) * select(0.14, 0.38, cls == 6) * vis;
+    let spec_tights = mix(albedo, vec3<f32>(0.85, 0.90, 1.0), 0.28) * pow(ndoth, 10.0) * 0.14 * vis;
     let spec_hair = vec3<f32>(0.78, 1.0, 1.0) * angel_ring;
     let spec_non_eye = select(select(spec_cloth, spec_tights, cls == 4), spec_hair, cls == 2);
     let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
@@ -171,10 +172,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let stage_fill = select(albedo * hemi_ibl * 0.14, vec3<f32>(0.0), cls == 5);
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
     let rim_term = smoothstep(0.50, 0.62, 1.0 - max(dot(n, v), 0.0)) * rim_gate;
-    let rim = select(mix(vec3<f32>(0.52, 0.98, 1.0), raycast.sky_color.rgb, 0.30) * rim_term * 0.58, vec3<f32>(0.0), cls == 5);
+    let rim = select(mix(vec3<f32>(0.52, 0.98, 1.0), raycast.sky_color.rgb, 0.30) * rim_term * 0.52, vec3<f32>(0.0), cls == 5);
 
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
-    let out_rgb = max((albedo * shade + stage_fill + spec * 1.25 + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    let out_rgb = max((albedo * shade + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(out_rgb, alpha);
 }
 

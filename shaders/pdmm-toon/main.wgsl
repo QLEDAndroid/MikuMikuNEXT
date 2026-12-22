@@ -67,7 +67,7 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
         return 1.0;
     }
     let slope = clamp(1.0 - max(dot(n, l), 0.0), 0.0, 1.0);
-    let bias = raycast.sky_color.w + slope * 0.0028;
+    let bias = raycast.sky_color.w + slope * 0.0020;
     let dref = ndc.z - bias;
     let t = raycast.ground_color.w;
     var vis = 0.0;
@@ -137,17 +137,18 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Distinct cool cloth cel shadow (~0.62 luma so white blouse folds read clearly) & warm-peach skin shadow (~0.74).
+    // Distinct cool cloth cel shadow (~0.62 luma so white blouse folds read clearly) & smooth warm-peach skin shadow.
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl_raw = dot(n, l);
-    let ndotl = ndotl_raw * vis;
+    let eff_vis = select(vis, 0.68 + 0.32 * vis, cls == 1);
+    let ndotl = ndotl_raw * eff_vis;
     let ndoth = max(dot(n, h), 0.0);
     let cel_cloth = smoothstep(-0.04, 0.10, ndotl);
-    let cel_skin = smoothstep(-0.22, 0.34, ndotl);
+    let cel_skin = smoothstep(-0.26, 0.30, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
     let cloth_shadow = select(vec3<f32>(0.38, 0.42, 0.58), vec3<f32>(0.36, 0.44, 0.58), cls == 2);
-    let shadow_tint = select(cloth_shadow, vec3<f32>(0.62, 0.46, 0.45), cls == 1);
-    let lit_tint = select(vec3<f32>(0.70, 0.72, 0.75), vec3<f32>(0.74, 0.68, 0.65), cls == 1);
+    let shadow_tint = select(cloth_shadow, vec3<f32>(0.68, 0.54, 0.52), cls == 1);
+    let lit_tint = select(vec3<f32>(0.70, 0.72, 0.75), vec3<f32>(0.76, 0.71, 0.68), cls == 1);
     let shade = select(mix(shadow_tint, lit_tint, cel), vec3<f32>(1.0), cls == 5);
 
     // Specular: satin sheen on tights/stockings, crisp glint on metal, Kajiya-Kay ring on hair, pinpoint on eyes.
