@@ -241,10 +241,7 @@ impl BulletPhysicsRig {
 
         let mut locked_joints = Vec::new();
         for (joint_index, j) in pmx_joints.iter().enumerate() {
-            let (Some(a), Some(b)) = (j.rigid_body_a, j.rigid_body_b) else {
-                continue;
-            };
-            let (ai, bi) = (a as usize, b as usize);
+            let (ai, bi) = (j.rigid_body_a as usize, j.rigid_body_b as usize);
             if ai >= bt_indices.len() || bi >= bt_indices.len() || ai == bi {
                 continue;
             }
@@ -257,16 +254,8 @@ impl BulletPhysicsRig {
             let bt_rot = mmd_to_bt_quat(mmd_rot);
 
             // Z-mirror linear & angular limits cleanly.
-            let pmin = Vec3::new(
-                j.translation_min[0],
-                j.translation_min[1],
-                -j.translation_max[2],
-            );
-            let pmax = Vec3::new(
-                j.translation_max[0],
-                j.translation_max[1],
-                -j.translation_min[2],
-            );
+            let pmin = Vec3::new(j.position_min[0], j.position_min[1], -j.position_max[2]);
+            let pmax = Vec3::new(j.position_max[0], j.position_max[1], -j.position_min[2]);
             let rmin = Vec3::new(-j.rotation_max[0], -j.rotation_max[1], j.rotation_min[2]);
             let rmax = Vec3::new(-j.rotation_min[0], -j.rotation_min[1], j.rotation_max[2]);
             let desc = MmnBulletJointDesc {
@@ -278,7 +267,7 @@ impl BulletPhysicsRig {
                 position_max: pmax.to_array(),
                 rotation_min: rmin.to_array(),
                 rotation_max: rmax.to_array(),
-                position_spring: j.translation_spring,
+                position_spring: j.position_spring,
                 rotation_spring: j.rotation_spring,
             };
             let ok = unsafe { mmn_bullet_world_add_joint_6dof(world.as_ptr(), &desc) };
