@@ -1320,8 +1320,11 @@ fn run_offline_render(
         .map_err(|e| anyhow::anyhow!(e))?;
     let gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
     let aspect = width as f32 / height.max(1) as f32;
-    let default_cam =
-        OrbitCamera::frame_bounds(composite_scene.bounds_min, composite_scene.bounds_max, aspect);
+    let default_cam = OrbitCamera::frame_bounds(
+        composite_scene.bounds_min,
+        composite_scene.bounds_max,
+        aspect,
+    );
 
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -1417,11 +1420,7 @@ fn run_offline_render(
                             }
                         };
                     }
-                    composite_scene.apply_vertex_morphs_slice(
-                        actor.slice,
-                        m,
-                        &actor.morph_weights,
-                    );
+                    composite_scene.apply_vertex_morphs_slice(actor.slice, m, &actor.morph_weights);
                 }
             }
         }

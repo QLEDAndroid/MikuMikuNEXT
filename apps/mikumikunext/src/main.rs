@@ -212,8 +212,7 @@ impl App {
         let prev_frame = self.current_frame;
         let mut looped = false;
         if self.playing && self.max_frame > 0 {
-            self.current_frame =
-                (self.current_frame + dt * 30.0) % (self.max_frame as f32 + 1.0);
+            self.current_frame = (self.current_frame + dt * 30.0) % (self.max_frame as f32 + 1.0);
             if self.current_frame < prev_frame {
                 looped = true;
             }
@@ -291,11 +290,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|m| !m.morph_tracks.is_empty());
             if let (Some(pmx), true) = (&actor.pmx_model, has_m) {
-                self.scene.apply_vertex_morphs_slice(
-                    actor.slice,
-                    pmx,
-                    &actor.morph_weights_buf,
-                );
+                self.scene
+                    .apply_vertex_morphs_slice(actor.slice, pmx, &actor.morph_weights_buf);
                 any_morphs = true;
             }
         }
@@ -345,11 +341,8 @@ impl App {
             self.scene
                 .update_slice_bones(actor.slice, &actor.skeleton_state);
             if let (Some(pmx), Some(_)) = (&actor.pmx_model, &actor.motion) {
-                self.scene.apply_vertex_morphs_slice(
-                    actor.slice,
-                    pmx,
-                    &actor.morph_weights_buf,
-                );
+                self.scene
+                    .apply_vertex_morphs_slice(actor.slice, pmx, &actor.morph_weights_buf);
             }
         }
         if self.use_vmd_camera && !self.camera_track.is_empty() {
