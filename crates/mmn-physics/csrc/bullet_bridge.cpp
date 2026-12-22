@@ -313,8 +313,9 @@ bool mmn_bullet_world_add_joint_6dof(MmnBulletWorld *world, const MmnBulletJoint
     }
     c->setEquilibriumPoint();
 
-    // disableCollisionsBetweenLinkedBodies = false matches stock MMD Bullet semantics.
-    world->world->addConstraint(c.get(), false);
+    // Disable collisions between directly linked bodies (matches Jolt behavior) so adjacent
+    // skirt/waist panels never pinch-eject backward through thighs during fast motion.
+    world->world->addConstraint(c.get(), true);
     world->constraints.push_back(std::move(c));
 
     // Record EVERY dynamic joint for universal post-step tether clamping so no

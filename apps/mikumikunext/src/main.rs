@@ -44,9 +44,9 @@ struct Args {
     /// Optional synced audio file (`.wav`, `.mp3`, `.ogg`)
     #[arg(long)]
     audio: Option<PathBuf>,
-    /// Optional stage PMX/PMD model path appended as static environment
+    /// Optional repeatable stage PMX/PMD model paths appended as static environment
     #[arg(long)]
-    stage: Option<PathBuf>,
+    stage: Vec<PathBuf>,
     /// Physics backend: `bullet` (default, stock-MMD parity), `jolt`, or `false`
     #[arg(long, default_value = "bullet")]
     physics: String,
@@ -1191,7 +1191,7 @@ fn main() -> Result<()> {
         composite_scene = loaded.scene;
     }
 
-    if let Some(stage_path) = &args.stage {
+    for stage_path in &args.stage {
         if let Ok(stage_loaded) = load_model(Some(stage_path.as_path()), None) {
             composite_scene.append_scene(&stage_loaded.scene);
         }
