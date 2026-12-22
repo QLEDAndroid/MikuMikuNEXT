@@ -3,7 +3,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -182,7 +182,7 @@ bool is_finite4(const float v[4]) {
 struct MmnJoltWorld {
     // Declared before physics_system so physics_system is destroyed first.
     JPH::TempAllocatorImpl temp_allocator;
-    JPH::JobSystemSingleThreaded job_system;
+    JPH::JobSystemThreadPool job_system;
     BroadPhaseLayerInterfaceImpl broad_phase_layer_interface;
     ObjectVsBroadPhaseLayerFilterImpl object_vs_broad_phase_filter;
     ObjectLayerPairFilterImpl object_layer_pair_filter;
@@ -193,7 +193,11 @@ struct MmnJoltWorld {
 
     explicit MmnJoltWorld(float gravity_y)
         : temp_allocator(2 * 1024 * 1024)
-        , job_system(JPH::cMaxPhysicsJobs)
+        , job_system(
+              JPH::cMaxPhysicsJobs,
+              JPH::cMaxPhysicsBarriers,
+              std::clamp<int>(static_cast<int>(std::thread::hardware_concurrency()) - 1, 2, 8)
+          )
         , group_filter(new MmdGroupFilter()) {
         constexpr JPH::uint cMaxBodies = 1024;
         constexpr JPH::uint cNumBodyMutexes = 0;
@@ -211,7 +215,7 @@ struct MmnJoltWorld {
         );
         JPH::PhysicsSettings phys_settings;
         phys_settings.mNumVelocitySteps = 6;
-        phys_settings.mNumPositionSteps = 3;
+        phys_settings.mNumPositionSteps = 2;
         phys_settings.mBaumgarte = 0.40f;
         phys_settings.mPenetrationSlop = 0.004f;
         phys_settings.mSpeculativeContactDistance = 0.015f;

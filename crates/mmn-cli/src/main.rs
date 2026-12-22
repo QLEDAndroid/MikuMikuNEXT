@@ -1513,17 +1513,15 @@ fn run_qa(
 
         let t2 = Instant::now();
         if let Some(rig) = &mut phys_rig {
-            // Substep at 60 Hz (2x per 30 fps VMD frame) to prevent locked-joint stretch spikes on fast spins.
-            let sub_dt = 1.0 / 60.0;
-            for _ in 0..2 {
-                let ts = Instant::now();
-                rig.sync_before_physics_with_dt(&mut phys_world, &state, sub_dt);
-                sync_before_ms_sum += ts.elapsed().as_secs_f64() * 1000.0;
-                let tj = Instant::now();
-                phys_world.step_with_collision_steps(sub_dt, 2);
-                rig.clamp_locked_joints(&mut phys_world);
-                jolt_step_ms_sum += tj.elapsed().as_secs_f64() * 1000.0;
-            }
+            // Match live `mikumikunext.exe` and `mmn render`: 1 step per frame with 2 internal collision steps.
+            let frame_dt = 1.0 / hz.max(1) as f32;
+            let ts = Instant::now();
+            rig.sync_before_physics_with_dt(&mut phys_world, &state, frame_dt);
+            sync_before_ms_sum += ts.elapsed().as_secs_f64() * 1000.0;
+            let tj = Instant::now();
+            phys_world.step_with_collision_steps(frame_dt, 2);
+            rig.clamp_locked_joints(&mut phys_world);
+            jolt_step_ms_sum += tj.elapsed().as_secs_f64() * 1000.0;
             let ta = Instant::now();
             rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
             sync_after_ms_sum += ta.elapsed().as_secs_f64() * 1000.0;
