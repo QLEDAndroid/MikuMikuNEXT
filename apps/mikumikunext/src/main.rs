@@ -56,6 +56,9 @@ struct Args {
     /// Optional `.emd` per-model effect assignment file
     #[arg(long)]
     emd: Option<PathBuf>,
+    /// Optional `.emm` scene effect assignment file
+    #[arg(long)]
+    emm: Option<PathBuf>,
     /// Optional `.mmnmat` TOML sidecar override file
     #[arg(long)]
     mmnmat: Option<PathBuf>,

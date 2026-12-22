@@ -137,6 +137,9 @@ enum Commands {
         /// Optional `.emd` per-model effect assignment file
         #[arg(long)]
         emd: Option<PathBuf>,
+        /// Optional `.emm` scene effect assignment file (`PmdN.show=false`, `PmdN[mat]` overrides)
+        #[arg(long)]
+        emm: Option<PathBuf>,
         /// Optional `.mmnmat` TOML sidecar override file
         #[arg(long)]
         mmnmat: Option<PathBuf>,
@@ -469,6 +472,7 @@ fn main() -> Result<()> {
             audio,
             shader,
             emd,
+            emm,
             mmnmat,
             scene,
             width,
@@ -491,6 +495,7 @@ fn main() -> Result<()> {
                 audio.as_deref(),
                 &shader,
                 emd.as_deref(),
+                emm.as_deref(),
                 mmnmat.as_deref(),
                 scene.as_deref(),
                 width,
@@ -1289,6 +1294,7 @@ fn run_offline_render(
     audio_path: Option<&std::path::Path>,
     shader_spec: &str,
     emd_path: Option<&std::path::Path>,
+    emm_path: Option<&std::path::Path>,
     mmnmat_path: Option<&std::path::Path>,
     scene_path: Option<&std::path::Path>,
     width: u32,
@@ -1511,6 +1517,47 @@ fn run_offline_render(
         .apply_shader_spec(&ctx, effective_shader)
         .map_err(|e| anyhow::anyhow!(e))?;
     let mut gpu_scene = renderer.upload_scene(&ctx, &composite_scene);
+    if let Some(emm_p) = emm_path {
+        if let Ok(emm_src) = std::fs::read_to_string(emm_p) {
+            let emm_doc = mmn_render::EmmDocument::parse(&emm_src);
+            if let Some(obj_sec) = emm_doc.raw_sections.get("Object") {
+                let all_paths: Vec<&PathBuf> =
+                    model_paths.iter().chain(stage_paths.iter()).collect();
+                for (pmd_key, raw_path) in obj_sec {
+                    let target_name = std::path::Path::new(raw_path.trim())
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase());
+                    let Some(target_name) = target_name else {
+                        continue;
+                    };
+                    let show_key = format!("{pmd_key}.show");
+                    let model_hidden = emm_doc
+                        .effects
+                        .get(&show_key)
+                        .is_some_and(|v| v.eq_ignore_ascii_case("false"));
+                    for (ai, p) in all_paths.iter().enumerate() {
+                        let fname = p
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_ascii_lowercase());
+                        if fname.as_deref() != Some(target_name.as_str()) {
+                            continue;
+                        }
+                        if let Some(actor) = actors.get(ai) {
+                            if model_hidden {
+                                gpu_scene.set_slice_hidden(
+                                    actor.slice.material_offset,
+                                    actor.slice.material_count,
+                                    true,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let aspect = width as f32 / height.max(1) as f32;
     let default_cam = OrbitCamera::frame_bounds(
         composite_scene.bounds_min,
