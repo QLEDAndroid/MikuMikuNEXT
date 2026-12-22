@@ -13,10 +13,7 @@ use mmn_core::{
     BoneDef, BoneInherit, BonePose, IkChain, IkLink, ProjectMetadata, Skeleton, SkeletonState,
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
-use mmn_physics::{
-    bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsBackend, PhysicsConfig,
-    PmxPhysicsRig, PmxPhysicsSession,
-};
+use mmn_physics::{bake_physics_to_vmd, BakeConfig, PhysicsBackend, PmxPhysicsSession};
 use mmn_render::{
     wgpu, EmdDocument, MaterialOverride, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext,
     RenderScene, SceneSettings,
@@ -1491,9 +1488,9 @@ fn run_qa(
     let mut vmd_ms_sum = 0.0f64;
     let mut fk_ik_ms_sum = 0.0f64;
     let mut phys_ms_sum = 0.0f64;
-    let mut sync_before_ms_sum = 0.0f64;
+    let sync_before_ms_sum = 0.0f64;
     let mut jolt_step_ms_sum = 0.0f64;
-    let mut sync_after_ms_sum = 0.0f64;
+    let sync_after_ms_sum = 0.0f64;
     let mut stretch_check_ms_sum = 0.0f64;
     let mut render_ms_sum = 0.0f64;
     let mut total_ms_samples = Vec::with_capacity(frames as usize);

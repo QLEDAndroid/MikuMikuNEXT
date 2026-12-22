@@ -843,8 +843,7 @@ fn load_model(
                     skeleton: None,
                     skeleton_state: skel,
                     ik_chains: Vec::new(),
-                    physics_world: None,
-                    physics_rig: None,
+                    physics_session: None,
                     has_model: true,
                 })
             }
