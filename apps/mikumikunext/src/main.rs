@@ -11,7 +11,7 @@ use clap::Parser;
 use glam::{Quat, Vec3};
 use mmn_core::{BoneDef, BoneInherit, BonePose, IkChain, IkLink, Skeleton, SkeletonState};
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
-use mmn_physics::{JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig};
+use mmn_physics::{PhysicsBackend, PmxPhysicsSession};
 use mmn_render::{
     wgpu, EmdDocument, GpuScene, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext,
     RenderScene,
@@ -32,9 +32,9 @@ struct Args {
     /// Optional VMD motion path for live playback
     #[arg(long)]
     motion: Option<PathBuf>,
-    /// Enable live 60 Hz Jolt physics (default: true for PMX models)
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    physics: bool,
+    /// Physics backend: `bullet` (default, stock-MMD parity), `jolt`, or `false`
+    #[arg(long, default_value = "bullet")]
+    physics: String,
     /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
     #[arg(long, default_value = "toon")]
     shader: String,
@@ -79,8 +79,7 @@ struct LoadedModel {
     skeleton: Option<Skeleton>,
     skeleton_state: SkeletonState,
     ik_chains: Vec<IkChain>,
-    physics_world: Option<JoltPhysicsWorld>,
-    physics_rig: Option<PmxPhysicsRig>,
+    physics_session: Option<PmxPhysicsSession>,
     has_model: bool,
 }
 
@@ -90,8 +89,7 @@ struct App {
     skeleton: Option<Skeleton>,
     skeleton_state: SkeletonState,
     ik_chains: Vec<IkChain>,
-    physics_world: Option<JoltPhysicsWorld>,
-    physics_rig: Option<PmxPhysicsRig>,
+    physics_session: Option<PmxPhysicsSession>,
     motion: Option<IndexedMotion>,
     poses_buf: Vec<BonePose>,
     morph_weights_buf: Vec<f32>,
@@ -141,8 +139,7 @@ impl App {
             skeleton: loaded.skeleton,
             skeleton_state: loaded.skeleton_state,
             ik_chains: loaded.ik_chains,
-            physics_world: loaded.physics_world,
-            physics_rig: loaded.physics_rig,
+            physics_session: loaded.physics_session,
             motion,
             poses_buf: vec![BonePose::default(); bone_len],
             morph_weights_buf: vec![0.0; morph_len],
@@ -209,7 +206,7 @@ impl App {
         }
 
         if self.physics_enabled {
-            if let (Some(world), Some(rig)) = (&mut self.physics_world, &mut self.physics_rig) {
+            if let Some(sess) = &mut self.physics_session {
                 let t_phys = Instant::now();
                 let _ = skeleton.evaluate_fk_and_ik_into(
                     &self.poses_buf,
@@ -218,17 +215,12 @@ impl App {
                     false,
                 );
                 if looped {
-                    rig.reset_to_pose(world, &self.skeleton_state);
+                    sess.reset_to_pose(&self.skeleton_state);
                 } else {
-                    // Single clamped physics step per rendered frame (no spiral-of-death substep
-                    // doubling when a frame dips below 50 FPS).
                     let step_dt = dt.clamp(1.0 / 240.0, 1.0 / 30.0);
                     let collision_steps = if step_dt > 1.0 / 50.0 { 2 } else { 1 };
-                    rig.sync_before_physics_with_dt(world, &self.skeleton_state, step_dt);
-                    world.step_with_collision_steps(step_dt, collision_steps);
-                    rig.clamp_locked_joints(world);
+                    sess.step_and_sync(skeleton, &mut self.skeleton_state, step_dt, collision_steps);
                 }
-                rig.sync_after_physics(world, skeleton, &mut self.skeleton_state);
                 self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
             } else {
                 let _ = skeleton.evaluate_fk_and_ik_into(
@@ -281,8 +273,8 @@ impl App {
                 &mut self.skeleton_state,
                 true,
             );
-            if let (Some(world), Some(rig)) = (&mut self.physics_world, &self.physics_rig) {
-                rig.reset_to_pose(world, &self.skeleton_state);
+            if let Some(sess) = &mut self.physics_session {
+                sess.reset_to_pose(&self.skeleton_state);
             }
             self.scene.update_skeleton(&self.skeleton_state);
             if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
@@ -492,10 +484,8 @@ impl ApplicationHandler for App {
                         PhysicalKey::Code(KeyCode::KeyP) => {
                             self.physics_enabled = !self.physics_enabled;
                             if self.physics_enabled {
-                                if let (Some(world), Some(rig)) =
-                                    (&mut self.physics_world, &self.physics_rig)
-                                {
-                                    rig.reset_to_pose(world, &self.skeleton_state);
+                                if let Some(sess) = &mut self.physics_session {
+                                    sess.reset_to_pose(&self.skeleton_state);
                                 }
                             }
                             self.update_window_title();
@@ -530,7 +520,7 @@ impl ApplicationHandler for App {
                     self.update_window_title();
                 }
 
-                if self.playing || (self.physics_enabled && self.physics_rig.is_some()) {
+                if self.playing || (self.physics_enabled && self.physics_session.is_some()) {
                     self.evaluate_and_step(dt);
                 }
 
@@ -640,7 +630,7 @@ impl ApplicationHandler for App {
                     Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => {}
                 }
 
-                if self.playing || (self.physics_enabled && self.physics_rig.is_some()) {
+                if self.playing || (self.physics_enabled && self.physics_session.is_some()) {
                     vp.window.request_redraw();
                 }
             }
@@ -712,7 +702,7 @@ fn load_embedded_icon() -> Option<Icon> {
 fn load_pmx_bundle(
     m: pmx::PmxModel,
     base_dir: Option<&Path>,
-    enable_physics: bool,
+    physics_backend: Option<PhysicsBackend>,
 ) -> Result<LoadedModel> {
     let bone_defs: Vec<BoneDef> = m
         .bones
@@ -768,13 +758,22 @@ fn load_pmx_bundle(
         })
         .collect();
 
-    let (physics_world, physics_rig) = if enable_physics && !m.rigid_bodies.is_empty() {
-        let mut world = JoltPhysicsWorld::new(PhysicsConfig::live_60hz())?;
-        let rig = PmxPhysicsRig::from_pmx(&mut world, &m.rigid_bodies, &m.joints, &skeleton)?;
-        rig.reset_to_pose(&mut world, &skeleton_state);
-        (Some(world), Some(rig))
+    let physics_session = if let Some(backend) = physics_backend {
+        if !m.rigid_bodies.is_empty() {
+            let mut sess = PmxPhysicsSession::from_pmx(
+                backend,
+                &m.rigid_bodies,
+                &m.joints,
+                &skeleton,
+                60,
+            )?;
+            sess.reset_to_pose(&skeleton_state);
+            Some(sess)
+        } else {
+            None
+        }
     } else {
-        (None, None)
+        None
     };
 
     let scene = RenderScene::from_pmx(&m, &skeleton_state, base_dir);
@@ -784,13 +783,12 @@ fn load_pmx_bundle(
         skeleton: Some(skeleton),
         skeleton_state,
         ik_chains,
-        physics_world,
-        physics_rig,
+        physics_session,
         has_model: true,
     })
 }
 
-fn load_model(model_path: Option<&Path>, enable_physics: bool) -> Result<LoadedModel> {
+fn load_model(model_path: Option<&Path>, physics_backend: Option<PhysicsBackend>) -> Result<LoadedModel> {
     let Some(path) = model_path else {
         return Ok(LoadedModel {
             scene: RenderScene::placeholder_scene(),
@@ -798,8 +796,7 @@ fn load_model(model_path: Option<&Path>, enable_physics: bool) -> Result<LoadedM
             skeleton: None,
             skeleton_state: SkeletonState::new(0),
             ik_chains: Vec::new(),
-            physics_world: None,
-            physics_rig: None,
+            physics_session: None,
             has_model: false,
         });
     };
@@ -813,7 +810,7 @@ fn load_model(model_path: Option<&Path>, enable_physics: bool) -> Result<LoadedM
         Some("pmx") => {
             let m = pmx::parse(&bytes, &Limits::default())
                 .with_context(|| format!("failed to parse PMX: {}", path.display()))?;
-            load_pmx_bundle(m, path.parent(), enable_physics)
+            load_pmx_bundle(m, path.parent(), physics_backend)
         }
         Some("pmd") => {
             let m = pmd::parse(&bytes, &Limits::default())
@@ -825,15 +822,14 @@ fn load_model(model_path: Option<&Path>, enable_physics: bool) -> Result<LoadedM
                 skeleton: None,
                 skeleton_state: skel,
                 ik_chains: Vec::new(),
-                physics_world: None,
-                physics_rig: None,
+                physics_session: None,
                 has_model: true,
             })
         }
         _ => match detect_magic(&bytes) {
             MmdAssetKind::Pmx => {
                 let m = pmx::parse(&bytes, &Limits::default())?;
-                load_pmx_bundle(m, path.parent(), enable_physics)
+                load_pmx_bundle(m, path.parent(), physics_backend)
             }
             MmdAssetKind::Pmd => {
                 let m = pmd::parse(&bytes, &Limits::default())?;
@@ -998,7 +994,9 @@ fn sample_indexed_morphs(tracks: &[(usize, Vec<(u32, f32)>)], frame: f32, out: &
 fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
-    let mut loaded = load_model(args.model.as_deref(), args.physics)?;
+    let phys_backend =
+        PhysicsBackend::parse_flag(&args.physics).map_err(|e| anyhow::anyhow!(e))?;
+    let mut loaded = load_model(args.model.as_deref(), phys_backend)?;
     if let Some(emd_path) = &args.emd {
         let doc = EmdDocument::load(emd_path)
             .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
@@ -1038,7 +1036,7 @@ fn main() -> Result<()> {
     let mut app = App::new(
         loaded,
         motion,
-        args.physics,
+        phys_backend.is_some(),
         effective_shader,
         scene_out_path,
         mmnmat_out_path,

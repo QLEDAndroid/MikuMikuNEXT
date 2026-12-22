@@ -14,7 +14,8 @@ use mmn_core::{
 };
 use mmn_formats::{detect_magic, pmd, pmx, vmd, Limits, MmdAssetKind};
 use mmn_physics::{
-    bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsConfig, PmxPhysicsRig,
+    bake_physics_to_vmd, BakeConfig, JoltPhysicsWorld, PhysicsBackend, PhysicsConfig,
+    PmxPhysicsRig, PmxPhysicsSession,
 };
 use mmn_render::{
     wgpu, EmdDocument, MaterialOverride, MaterialSidecar, MmdRenderer, OrbitCamera, RenderContext,
@@ -103,6 +104,9 @@ enum Commands {
         /// Shading pipeline: `toon`, `raycast`, pack ID in `shaders/`, or pack directory path
         #[arg(long, default_value = "toon")]
         shader: String,
+        /// Physics backend: `bullet` (default, stock-MMD parity), `jolt`, or `false`
+        #[arg(long, default_value = "bullet")]
+        physics: String,
     },
     /// Validate and inspect standalone WGSL shader packs
     Shader {
@@ -140,6 +144,9 @@ enum Commands {
         /// Total output frames (auto-detected from `--motion` VMD when omitted)
         #[arg(long)]
         frames: Option<u32>,
+        /// Physics backend: `bullet` (default, stock-MMD parity), `jolt`, or `false`
+        #[arg(long, default_value = "bullet")]
+        physics: String,
         #[arg(long)]
         out: PathBuf,
     },
@@ -412,7 +419,10 @@ fn main() -> Result<()> {
             width,
             height,
             shader,
+            physics,
         } => {
+            let phys_backend =
+                PhysicsBackend::parse_flag(&physics).map_err(|e| anyhow::anyhow!(e))?;
             run_qa(
                 &model,
                 motion.as_deref(),
@@ -426,6 +436,7 @@ fn main() -> Result<()> {
                 width,
                 height,
                 &shader,
+                phys_backend,
             )?;
         }
         Commands::Shader { command } => match command {
@@ -450,8 +461,11 @@ fn main() -> Result<()> {
             height,
             fps,
             frames,
+            physics,
             out,
         } => {
+            let phys_backend =
+                PhysicsBackend::parse_flag(&physics).map_err(|e| anyhow::anyhow!(e))?;
             run_offline_render(
                 &model,
                 motion.as_deref(),
@@ -465,6 +479,7 @@ fn main() -> Result<()> {
                 height,
                 fps,
                 frames,
+                phys_backend,
                 &out,
             )?;
         }
@@ -1065,6 +1080,7 @@ fn run_offline_render(
     height: u32,
     fps: u32,
     frames_opt: Option<u32>,
+    phys_backend: Option<PhysicsBackend>,
     out_path: &std::path::Path,
 ) -> Result<()> {
     let fps = fps.max(1);
@@ -1170,18 +1186,14 @@ fn run_offline_render(
         }
     });
 
-    let mut phys_world = JoltPhysicsWorld::new(PhysicsConfig {
-        fixed_timestep_hz: fps.max(60),
-        gravity_y: -9.81,
-        enable_soft_body: false,
-    })?;
-    let mut phys_rig = if let Some(m) = &pmx_opt {
+    let mut phys_session = if let (Some(backend), Some(m)) = (phys_backend, &pmx_opt) {
         if !m.rigid_bodies.is_empty() {
-            Some(PmxPhysicsRig::from_pmx(
-                &mut phys_world,
+            Some(PmxPhysicsSession::from_pmx(
+                backend,
                 &m.rigid_bodies,
                 &m.joints,
                 &skeleton,
+                fps.max(60),
             )?)
         } else {
             None
@@ -1193,8 +1205,8 @@ fn run_offline_render(
     let mut state = mmn_core::SkeletonState::new(skeleton.len());
     let f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
     skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
-    if let Some(rig) = &phys_rig {
-        rig.reset_to_pose(&mut phys_world, &state);
+    if let Some(sess) = &mut phys_session {
+        sess.reset_to_pose(&state);
     }
 
     let ctx = RenderContext::new_headless()?;
@@ -1250,13 +1262,10 @@ fn run_offline_render(
     for frame_idx in 0..total_frames {
         let vmd_frame = (frame_idx as f32 * (30.0 / fps as f32)).round() as u32;
         let poses = sample_vmd_poses(&bone_names, &tracks, vmd_frame);
-        let include_after = phys_rig.is_none();
+        let include_after = phys_session.is_none();
         let _ = skeleton.evaluate_fk_and_ik_into(&poses, &ik_chains, &mut state, include_after);
-        if let Some(rig) = &mut phys_rig {
-            rig.sync_before_physics_with_dt(&mut phys_world, &state, dt);
-            phys_world.step_with_collision_steps(dt, 2);
-            rig.clamp_locked_joints(&mut phys_world);
-            rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
+        if let Some(sess) = &mut phys_session {
+            sess.step_and_sync(&skeleton, &mut state, dt, 2);
         }
 
         render_scene.update_skeleton(&state);
@@ -1352,6 +1361,7 @@ fn run_qa(
     width: u32,
     height: u32,
     shader_spec: &str,
+    phys_backend: Option<PhysicsBackend>,
 ) -> Result<()> {
     let model_bytes = std::fs::read(model_path)
         .with_context(|| format!("failed to read model: {}", model_path.display()))?;
@@ -1404,18 +1414,14 @@ fn run_qa(
         HashMap::new()
     };
 
-    let mut phys_world = JoltPhysicsWorld::new(PhysicsConfig {
-        fixed_timestep_hz: hz.max(30),
-        gravity_y: -9.81,
-        enable_soft_body: false,
-    })?;
-    let mut phys_rig = if let Some(m) = &pmx_opt {
+    let mut phys_session = if let (Some(backend), Some(m)) = (phys_backend, &pmx_opt) {
         if !m.rigid_bodies.is_empty() {
-            Some(PmxPhysicsRig::from_pmx(
-                &mut phys_world,
+            Some(PmxPhysicsSession::from_pmx(
+                backend,
                 &m.rigid_bodies,
                 &m.joints,
                 &skeleton,
+                hz.max(30),
             )?)
         } else {
             None
@@ -1428,8 +1434,8 @@ fn run_qa(
     let mut state = mmn_core::SkeletonState::new(skeleton.len());
     let f0_poses = sample_vmd_poses(&bone_names, &tracks, 0);
     skeleton.evaluate_fk_and_ik_into(&f0_poses, &ik_chains, &mut state, true)?;
-    if let Some(rig) = &phys_rig {
-        rig.reset_to_pose(&mut phys_world, &state);
+    if let Some(sess) = &mut phys_session {
+        sess.reset_to_pose(&state);
     }
 
     let snapshot_set: HashSet<u32> = snapshot_frames_arg
@@ -1506,27 +1512,20 @@ fn run_qa(
         vmd_ms_sum += vmd_ms;
 
         let t1 = Instant::now();
-        let include_after = phys_rig.is_none();
+        let include_after = phys_session.is_none();
         let _ = skeleton.evaluate_fk_and_ik_into(&poses, &ik_chains, &mut state, include_after);
         let fk_ik_ms = t1.elapsed().as_secs_f64() * 1000.0;
         fk_ik_ms_sum += fk_ik_ms;
 
         let t2 = Instant::now();
-        if let Some(rig) = &mut phys_rig {
-            // Match live `mikumikunext.exe` and `mmn render`: 1 step per frame with 2 internal collision steps.
+        if let Some(sess) = &mut phys_session {
+            // Match live `mikumikunext.exe` and `mmn render`: 1 step per frame.
             let frame_dt = 1.0 / hz.max(1) as f32;
-            let ts = Instant::now();
-            rig.sync_before_physics_with_dt(&mut phys_world, &state, frame_dt);
-            sync_before_ms_sum += ts.elapsed().as_secs_f64() * 1000.0;
             let tj = Instant::now();
-            phys_world.step_with_collision_steps(frame_dt, 2);
-            rig.clamp_locked_joints(&mut phys_world);
+            sess.step_and_sync(&skeleton, &mut state, frame_dt, 2);
             jolt_step_ms_sum += tj.elapsed().as_secs_f64() * 1000.0;
-            let ta = Instant::now();
-            rig.sync_after_physics(&mut phys_world, &skeleton, &mut state);
-            sync_after_ms_sum += ta.elapsed().as_secs_f64() * 1000.0;
             let tc = Instant::now();
-            let (frame_stretch, frame_joint) = rig.locked_joint_max_stretch_detail(&phys_world);
+            let (frame_stretch, frame_joint) = sess.locked_joint_max_stretch_detail();
             if frame_stretch > max_locked_stretch {
                 max_locked_stretch = frame_stretch;
                 worst_stretch_joint = frame_joint;
