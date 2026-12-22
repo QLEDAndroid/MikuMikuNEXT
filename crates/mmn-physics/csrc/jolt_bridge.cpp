@@ -290,9 +290,11 @@ bool mmn_jolt_world_add_body(
     }
 
     JPH::RefConst<JPH::Shape> shape;
+    float max_dim = 0.08f;
     switch (desc->shape_type) {
     case MMN_SHAPE_SPHERE: {
         const float r = std::max(desc->size[0], 1e-4f);
+        max_dim = r;
         shape = new JPH::SphereShape(r);
         break;
     }
@@ -302,12 +304,14 @@ bool mmn_jolt_world_add_body(
             std::max(desc->size[1], 1e-4f),
             std::max(desc->size[2], 1e-4f)
         );
+        max_dim = half.ReduceMax();
         shape = new JPH::BoxShape(half, std::min(0.005f, half.ReduceMin() * 0.25f));
         break;
     }
     case MMN_SHAPE_CAPSULE: {
         const float r = std::max(desc->size[0], 1e-4f);
         const float hh = std::max(desc->size[1], 1e-4f);
+        max_dim = std::max(r, hh);
         shape = new JPH::CapsuleShape(hh, r);
         break;
     }
@@ -324,8 +328,8 @@ bool mmn_jolt_world_add_body(
     const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
 
     JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
-    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 2.4f);
-    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 4.0f);
+    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 3.6f);
+    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 5.2f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = is_dynamic
         ? std::clamp(desc->friction, 0.0f, 0.35f)
@@ -336,9 +340,12 @@ bool mmn_jolt_world_add_body(
 
     if (is_dynamic) {
         // Clamp extreme PMX masses (e.g., 0.01g bangs or 200kg skirt hems) so joints stay stable.
+        // Scale rotational inertia for tiny 0.08-scaled hair-tip capsules so angular impulses
+        // match classic Bullet MMD feel instead of spiking as 1/r^2 during spins.
         const float mass = std::clamp(desc->mass, 0.25f, 10.0f);
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         settings.mMassPropertiesOverride.mMass = mass;
+        settings.mInertiaMultiplier = std::clamp(0.08f / std::max(max_dim, 0.015f), 1.0f, 5.0f);
     }
 
     const uint32_t sub_group =
@@ -524,6 +531,11 @@ void mmn_jolt_world_set_body_transform(
         to_jolt_quat(rotation_xyzw),
         JPH::EActivation::Activate
     );
+    if (bi.GetMotionType(id) == JPH::EMotionType::Dynamic) {
+        // Damp residual linear velocity when anchoring/clamping so spin clamps never
+        // inject sudden snap-back velocity into child hair or skirt strands.
+        bi.SetLinearVelocity(id, bi.GetLinearVelocity(id) * 0.5f);
+    }
 }
 
 void mmn_jolt_world_move_kinematic(
