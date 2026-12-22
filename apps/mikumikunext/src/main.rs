@@ -269,9 +269,11 @@ impl App {
         self.scene.update_skeleton(&self.skeleton_state);
 
         if self.use_vmd_camera && !self.camera_track.is_empty() {
-            self.camera =
-                self.camera_track
-                    .sample(self.current_frame, self.camera.aspect, self.default_camera);
+            self.camera = self.camera_track.sample(
+                self.current_frame,
+                self.camera.aspect,
+                self.default_camera,
+            );
         }
 
         let has_morphs = self
@@ -312,11 +314,13 @@ impl App {
             }
             self.scene.update_skeleton(&self.skeleton_state);
 
-        if self.use_vmd_camera && !self.camera_track.is_empty() {
-            self.camera =
-                self.camera_track
-                    .sample(self.current_frame, self.camera.aspect, self.default_camera);
-        }
+            if self.use_vmd_camera && !self.camera_track.is_empty() {
+                self.camera = self.camera_track.sample(
+                    self.current_frame,
+                    self.camera.aspect,
+                    self.default_camera,
+                );
+            }
             if let (Some(pmx), Some(_)) = (&self.pmx_model, &self.motion) {
                 self.scene.apply_vertex_morphs(pmx, &self.morph_weights_buf);
             }
