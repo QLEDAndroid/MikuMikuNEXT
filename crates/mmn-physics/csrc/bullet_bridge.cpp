@@ -237,6 +237,23 @@ int32_t mmn_bullet_world_add_body(MmnBulletWorld *world, const MmnBulletBodyDesc
     body->setActivationState(DISABLE_DEACTIVATION);
     if (!is_dynamic) {
         body->setCollisionFlags(body->getCollisionFlags() | btCollisionObject::CF_KINEMATIC_OBJECT);
+    } else {
+        // Enable CCD on thin fast-moving hair/cloth bodies to prevent tunneling.
+        float min_dim = std::max(desc->size[0], 1e-4f);
+        if (desc->shape_type == MMN_BT_SHAPE_BOX) {
+            min_dim = std::min({
+                std::max(desc->size[0], 1e-4f),
+                std::max(desc->size[1], 1e-4f),
+                std::max(desc->size[2], 1e-4f),
+            });
+        } else if (desc->shape_type == MMN_BT_SHAPE_CAPSULE) {
+            min_dim = std::min(std::max(desc->size[0], 1e-4f), std::max(desc->size[1], 1e-4f));
+        }
+        if (min_dim < 0.8f) {
+            const float thresh = std::max(min_dim * 0.5f, 0.05f);
+            body->setCcdMotionThreshold(thresh);
+            body->setCcdSweptSphereRadius(thresh * 0.5f);
+        }
     }
     body->setSleepingThresholds(0.0f, 0.0f);
 
@@ -282,6 +299,9 @@ bool mmn_bullet_world_add_joint_6dof(MmnBulletWorld *world, const MmnBulletJoint
     c->setAngularUpperLimit(btVector3(desc->rotation_max[0], desc->rotation_max[1], desc->rotation_max[2]));
 
     for (int i = 0; i < 3; ++i) {
+        if (std::abs(desc->position_max[i] - desc->position_min[i]) < 1e-4f) {
+            c->setParam(BT_CONSTRAINT_STOP_ERP, 0.6f, i);
+        }
         if (std::abs(desc->position_spring[i]) > 1e-6f) {
             c->enableSpring(i, true);
             c->setStiffness(i, desc->position_spring[i]);
@@ -335,14 +355,9 @@ void mmn_bullet_world_set_kinematic_transform(
     const btTransform tf = to_bt_transform(position, rotation_xyzw);
     auto *ms = static_cast<KinematicMotionState *>(world->motion_states[static_cast<size_t>(body_index)].get());
     ms->m_transform = tf;
-    // Sync transform directly without saveKinematicState swept velocity blasts
-    // (matches Jolt kinematic pose sync and prevents thigh bodies from launching front skirt panels backward).
-    btRigidBody *body = world->bodies[static_cast<size_t>(body_index)].get();
-    body->setCenterOfMassTransform(tf);
-    body->setWorldTransform(tf);
-    body->setInterpolationWorldTransform(tf);
-    body->setLinearVelocity(btVector3(0.0f, 0.0f, 0.0f));
-    body->setAngularVelocity(btVector3(0.0f, 0.0f, 0.0f));
+    // Do NOT overwrite body world/interpolation transforms here: Bullet3's
+    // btRigidBody::saveKinematicState computes swept linear/angular velocity
+    // from (motionState - interpolationWorldTransform) / timeStep.
 }
 
 void mmn_bullet_world_set_body_transform(
