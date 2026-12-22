@@ -1009,7 +1009,12 @@ fn check_frame_integrity(
     let height = rest_height.max(1.0);
     let root_idx = bone_names
         .iter()
-        .position(|n| matches!(n.as_str(), "センター" | "center" | "Center" | "グルーブ" | "groove"))
+        .position(|n| {
+            matches!(
+                n.as_str(),
+                "センター" | "center" | "Center" | "グルーブ" | "groove"
+            )
+        })
         .unwrap_or(0);
     let root_pos = state
         .world_matrices
