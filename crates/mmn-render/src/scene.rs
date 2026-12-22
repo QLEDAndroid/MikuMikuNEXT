@@ -413,8 +413,50 @@ impl RenderScene {
             let Some(ov) = sidecar.materials.get(&mat.name) else {
                 continue;
             };
+            if let Some(preset) = ov.preset.as_deref() {
+                match preset.trim().to_ascii_lowercase().as_str() {
+                    "skin" => mat.material_class = MaterialClass::Skin,
+                    "hair" => mat.material_class = MaterialClass::Hair,
+                    "eye" | "eyes" => {
+                        mat.material_class = MaterialClass::Eye;
+                        mat.draw_edge = false;
+                    }
+                    "cloth" => mat.material_class = MaterialClass::Cloth,
+                    "satin" | "tights" | "stocking" => {
+                        mat.material_class = MaterialClass::Tights;
+                        mat.specularity = mat.specularity.max(24.0);
+                    }
+                    "clearcoat" | "gloss" => {
+                        mat.material_class = MaterialClass::Tights;
+                        mat.specularity = mat.specularity.max(64.0);
+                    }
+                    "metal" => {
+                        mat.material_class = MaterialClass::Metal;
+                        mat.specularity = mat.specularity.max(48.0);
+                    }
+                    "eyelash" => {
+                        mat.material_class = MaterialClass::Default;
+                        mat.draw_edge = false;
+                        mat.double_sided = true;
+                    }
+                    "emissive" => {
+                        mat.material_class = MaterialClass::Eye;
+                        mat.ambient = [1.0, 1.0, 1.0];
+                        mat.draw_edge = false;
+                    }
+                    "hidden" => {
+                        mat.diffuse[3] = 0.0;
+                        mat.draw_edge = false;
+                    }
+                    _ => {}
+                }
+            }
             if let Some(c) = ov.class {
                 mat.material_class = c;
+            }
+            if ov.visible == Some(false) {
+                mat.diffuse[3] = 0.0;
+                mat.draw_edge = false;
             }
             if let Some(p) = &ov.albedo_tex {
                 mat.texture_path = Some(PathBuf::from(p));

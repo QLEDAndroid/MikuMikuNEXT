@@ -438,6 +438,10 @@ pub struct MaterialOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draw_edge: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge_scale: Option<f32>,
 }
 
@@ -475,6 +479,12 @@ impl MaterialSidecar {
     pub fn load_from_path(path: &Path) -> Result<Self, MmeAdapterError> {
         let text = std::fs::read_to_string(path)?;
         Self::from_toml_str(&text)
+    }
+
+    /// Looks for `<model_stem>.mmnmat` beside a `.pmx`/`.pmd` model file.
+    pub fn discover_for_model(model_path: &Path) -> Option<PathBuf> {
+        let candidate = model_path.with_extension("mmnmat");
+        candidate.is_file().then_some(candidate)
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), MmeAdapterError> {

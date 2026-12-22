@@ -888,8 +888,12 @@ fn main() -> Result<()> {
             .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
         loaded.scene.apply_emd(&doc, emd_path.parent());
     }
-    if let Some(mat_path) = &args.mmnmat {
-        let sidecar = MaterialSidecar::load_from_path(mat_path)
+    let auto_mmnmat = args
+        .mmnmat
+        .clone()
+        .or_else(|| args.model.as_deref().and_then(MaterialSidecar::discover_for_model));
+    if let Some(mat_path) = auto_mmnmat {
+        let sidecar = MaterialSidecar::load_from_path(&mat_path)
             .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
         loaded.scene.apply_mmnmat(&sidecar);
     }

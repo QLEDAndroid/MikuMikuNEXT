@@ -211,7 +211,7 @@ fn main() -> Result<()> {
                     .with_context(|| format!("failed to load EMD: {}", emd_path.display()))?;
                 scene.apply_emd(&doc, emd_path.parent());
             }
-            if let Some(mat_path) = mmnmat {
+            if let Some(mat_path) = mmnmat.or_else(|| MaterialSidecar::discover_for_model(&model)) {
                 let sidecar = MaterialSidecar::load_from_path(&mat_path)
                     .with_context(|| format!("failed to load mmnmat: {}", mat_path.display()))?;
                 scene.apply_mmnmat(&sidecar);
@@ -620,8 +620,11 @@ fn run_offline_render(
         let doc = EmdDocument::load(ep)?;
         render_scene.apply_emd(&doc, ep.parent());
     }
-    if let Some(mp) = mmnmat_path {
-        let sidecar = MaterialSidecar::load_from_path(mp)?;
+    if let Some(mp) = mmnmat_path
+        .map(PathBuf::from)
+        .or_else(|| MaterialSidecar::discover_for_model(model_path))
+    {
+        let sidecar = MaterialSidecar::load_from_path(&mp)?;
         render_scene.apply_mmnmat(&sidecar);
     }
 

@@ -78,9 +78,48 @@ fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn fxaa_hdr_sample(uv: vec2<f32>, texel: vec2<f32>) -> vec3<f32> {
+    let luma_w = vec3<f32>(0.299, 0.587, 0.114);
+    let c = max(textureSample(src_tex, tex_sampler, uv).rgb, vec3<f32>(0.0));
+    let nw = max(textureSample(src_tex, tex_sampler, uv + vec2<f32>(-1.0, -1.0) * texel).rgb, vec3<f32>(0.0));
+    let ne = max(textureSample(src_tex, tex_sampler, uv + vec2<f32>( 1.0, -1.0) * texel).rgb, vec3<f32>(0.0));
+    let sw = max(textureSample(src_tex, tex_sampler, uv + vec2<f32>(-1.0,  1.0) * texel).rgb, vec3<f32>(0.0));
+    let se = max(textureSample(src_tex, tex_sampler, uv + vec2<f32>( 1.0,  1.0) * texel).rgb, vec3<f32>(0.0));
+
+    let lc = dot(c, luma_w);
+    let lnw = dot(nw, luma_w);
+    let lne = dot(ne, luma_w);
+    let lsw = dot(sw, luma_w);
+    let lse = dot(se, luma_w);
+    let lmin = min(lc, min(min(lnw, lne), min(lsw, lse)));
+    let lmax = max(lc, max(max(lnw, lne), max(lsw, lse)));
+    if (lmax - lmin) < max(0.0312, lmax * 0.125) {
+        return c;
+    }
+
+    var dir = vec2<f32>(
+        -((lnw + lne) - (lsw + lse)),
+        ((lnw + lsw) - (lne + lse))
+    );
+    let dir_reduce = max((lnw + lne + lsw + lse) * (0.25 * 0.125), 1.0 / 128.0);
+    let rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + dir_reduce);
+    dir = clamp(dir * rcp_min, vec2<f32>(-4.0), vec2<f32>(4.0)) * texel;
+
+    let a = 0.5 * (
+        max(textureSample(src_tex, tex_sampler, uv + dir * (1.0 / 3.0 - 0.5)).rgb, vec3<f32>(0.0)) +
+        max(textureSample(src_tex, tex_sampler, uv + dir * (2.0 / 3.0 - 0.5)).rgb, vec3<f32>(0.0))
+    );
+    let b = a * 0.5 + 0.25 * (
+        max(textureSample(src_tex, tex_sampler, uv - dir * 0.5).rgb, vec3<f32>(0.0)) +
+        max(textureSample(src_tex, tex_sampler, uv + dir * 0.5).rgb, vec3<f32>(0.0))
+    );
+    let lb = dot(b, luma_w);
+    return select(b, a, lb < lmin || lb > lmax);
+}
+
 @fragment
 fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
-    let hdr = max(textureSample(src_tex, tex_sampler, in.uv).rgb, vec3<f32>(0.0));
+    let hdr = fxaa_hdr_sample(in.uv, post.params.xy);
     let bloom = max(textureSample(bloom_tex, tex_sampler, in.uv).rgb, vec3<f32>(0.0));
     let combined = hdr + bloom * post.params.z;
     let mapped = aces_filmic(combined);
