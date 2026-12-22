@@ -481,12 +481,8 @@ fn main() -> Result<()> {
                     if let Ok(src) = std::fs::read_to_string(&fx_path) {
                         let params = mmn_render::extract_fx_params(&src);
                         let ov = MaterialOverride {
-                            albedo_tex: params
-                                .albedo_map
-                                .map(|p| p.to_string_lossy().to_string()),
-                            normal_tex: params
-                                .normal_map
-                                .map(|p| p.to_string_lossy().to_string()),
+                            albedo_tex: params.albedo_map.map(|p| p.to_string_lossy().to_string()),
+                            normal_tex: params.normal_map.map(|p| p.to_string_lossy().to_string()),
                             ..Default::default()
                         };
                         sidecar.materials.insert(mat.name_local.clone(), ov);
