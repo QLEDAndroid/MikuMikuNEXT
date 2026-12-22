@@ -163,13 +163,16 @@ impl LookDevPanel {
                                 }
                             });
 
-                        let mat = &mut scene.materials[self.selected_material];
-                        let mut visible = mat.diffuse[3] > 0.01;
-                        if ui.checkbox(&mut visible, "Visible").changed() {
-                            mat.diffuse[3] = if visible { 1.0 } else { 0.0 };
-                            mat.draw_edge = visible;
-                            self.mat_dirty = true;
-                        }
+                        let mat_name = {
+                            let mat = &mut scene.materials[self.selected_material];
+                            let mut visible = mat.diffuse[3] > 0.01;
+                            if ui.checkbox(&mut visible, "Visible").changed() {
+                                mat.diffuse[3] = if visible { 1.0 } else { 0.0 };
+                                mat.draw_edge = visible;
+                                self.mat_dirty = true;
+                            }
+                            mat.name.clone()
+                        };
 
                         egui::ComboBox::from_label("Preset")
                             .selected_text(MATERIAL_PRESETS[self.selected_preset])
@@ -183,7 +186,7 @@ impl LookDevPanel {
                                         if preset != "auto" {
                                             let mut ov_sc = MaterialSidecar::default();
                                             ov_sc.materials.insert(
-                                                mat.name.clone(),
+                                                mat_name.clone(),
                                                 MaterialOverride {
                                                     preset: Some(preset.to_string()),
                                                     ..Default::default()
