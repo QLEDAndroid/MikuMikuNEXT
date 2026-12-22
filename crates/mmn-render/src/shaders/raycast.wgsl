@@ -233,9 +233,19 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let diffuse_direct = kd * albedo / PI * npr_factor * direct_color * shadow_vis * PI;
     let specular_direct = spec_brdf * max(ndotl, 0.0) * direct_color * shadow_vis * 0.58;
 
-    // Fake subsurface scattering (warm wrap lighting near terminator).
-    let sss_wrap = clamp((ndotl_raw + 0.38) / 1.38, 0.0, 1.0) * (1.0 - ndotl);
-    let sss = albedo * vec3<f32>(1.0, 0.40, 0.28) * sss_wrap * 0.20 * (0.35 + 0.65 * shadow_vis);
+    // Material-class-aware subsurface scattering (warm wrap lighting near terminator).
+    let sss_wrap = clamp((ndotl_raw + 0.42) / 1.42, 0.0, 1.0) * (1.0 - ndotl);
+    let sss_strength = select(0.18, 0.34, cls == 1);
+    let sss_tint = select(vec3<f32>(1.0, 0.40, 0.28), vec3<f32>(1.0, 0.46, 0.34), cls == 1);
+    let sss = albedo * sss_tint * sss_wrap * sss_strength * (0.35 + 0.65 * shadow_vis);
+
+    // Anisotropic-style hair angel-ring sheen band (`cls == 2`).
+    let hair_band = exp(-pow((h.y - 0.52) / 0.22, 2.0)) * smoothstep(-0.1, 0.6, ndotl_raw);
+    let hair_sheen = select(
+        vec3<f32>(0.0),
+        albedo * vec3<f32>(1.15, 1.12, 1.10) * hair_band * 0.28 * (0.4 + 0.6 * shadow_vis),
+        cls == 2,
+    );
 
     // Vivid procedural HDR sky + multi-softbox GGX studio reflections.
     let refl = reflect(-v, n);
@@ -253,7 +263,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let rim = rim_tint * rim_term * raycast.params.z * 1.15;
 
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
-    let hdr = max((diffuse_direct + specular_direct + sss + ambient + rim + sphere_add + emissive) * raycast.params.w, vec3<f32>(0.0));
+    let hdr = max((diffuse_direct + specular_direct + sss + hair_sheen + ambient + rim + sphere_add + emissive) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(hdr, alpha);
 }
 

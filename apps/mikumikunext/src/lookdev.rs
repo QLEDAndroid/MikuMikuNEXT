@@ -61,6 +61,31 @@ impl LookDevPanel {
             return;
         }
 
+        let top_frame = egui::Frame::side_top_panel(&ctx.style())
+            .fill(egui::Color32::from_rgba_unmultiplied(14, 16, 22, 224))
+            .inner_margin(egui::Margin::symmetric(12, 6));
+
+        egui::TopBottomPanel::top("mmn_transport_bar")
+            .frame(top_frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("MikuMikuNEXT").strong());
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(format!("Shader: {current_shader}"))
+                            .color(egui::Color32::from_rgb(130, 195, 255)),
+                    );
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(
+                            "Space: Play/Pause  •  P: Physics  •  C: Camera  •  F2: Panel",
+                        )
+                        .small()
+                        .color(egui::Color32::from_rgb(165, 175, 195)),
+                    );
+                });
+            });
+
         let panel_frame = egui::Frame::side_top_panel(&ctx.style())
             .fill(egui::Color32::from_rgba_unmultiplied(16, 18, 24, 232))
             .inner_margin(egui::Margin::same(12));
