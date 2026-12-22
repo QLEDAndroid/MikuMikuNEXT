@@ -87,6 +87,23 @@ impl GpuScene {
             mat.hidden = hidden;
         }
     }
+
+    /// Updates a single material's GPU uniform buffer and visibility/transparency flags
+    /// (used for per-frame PMX material & group morphs).
+    pub fn update_material_uniform(
+        &mut self,
+        queue: &wgpu::Queue,
+        idx: usize,
+        uniform: &MaterialUniform,
+        hidden: bool,
+        is_transparent: bool,
+    ) {
+        if let Some(mat) = self.materials.get_mut(idx) {
+            queue.write_buffer(&mat._uniform_buf, 0, bytemuck::bytes_of(uniform));
+            mat.hidden = hidden;
+            mat.is_transparent = is_transparent;
+        }
+    }
     /// Updates bone skinning matrices on the GPU without reallocating buffers.
     pub fn update_bones(&self, queue: &wgpu::Queue, scene: &RenderScene) {
         let count = scene.bone_matrices.len().min(self.bone_capacity);

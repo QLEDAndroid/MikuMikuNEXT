@@ -1111,6 +1111,85 @@ struct RenderActor {
     offset: Vec3,
 }
 
+fn accumulate_material_morphs(
+    model: &pmx::PmxModel,
+    morph_idx: usize,
+    weight: f32,
+    depth: u32,
+    mats: &mut [mmn_render::RenderMaterial],
+) {
+    if depth > 4 || weight.abs() < 1e-5 {
+        return;
+    }
+    let Some(morph) = model.morphs.get(morph_idx) else {
+        return;
+    };
+    match &morph.kind {
+        pmx::PmxMorphKind::Group(offsets) | pmx::PmxMorphKind::Flip(offsets) => {
+            for off in offsets {
+                accumulate_material_morphs(
+                    model,
+                    off.morph as usize,
+                    weight * off.weight,
+                    depth + 1,
+                    mats,
+                );
+            }
+        }
+        pmx::PmxMorphKind::Material(offsets) => {
+            let apply_one = |m: &mut mmn_render::RenderMaterial,
+                             off: &pmx::PmxMaterialMorphOffset| {
+                if off.operation == 0 {
+                    // Multiply: lerp(1.0, val, w)
+                    for i in 0..4 {
+                        m.diffuse[i] *= 1.0 + (off.diffuse[i] - 1.0) * weight;
+                        m.edge_color[i] *= 1.0 + (off.edge_color[i] - 1.0) * weight;
+                    }
+                    for i in 0..3 {
+                        m.specular[i] *= 1.0 + (off.specular[i] - 1.0) * weight;
+                        m.ambient[i] *= 1.0 + (off.ambient[i] - 1.0) * weight;
+                    }
+                    m.shininess *= 1.0 + (off.specularity - 1.0) * weight;
+                } else {
+                    // Add: base + val * w
+                    for i in 0..4 {
+                        m.diffuse[i] = (m.diffuse[i] + off.diffuse[i] * weight).max(0.0);
+                        m.edge_color[i] = (m.edge_color[i] + off.edge_color[i] * weight).max(0.0);
+                    }
+                    for i in 0..3 {
+                        m.specular[i] = (m.specular[i] + off.specular[i] * weight).max(0.0);
+                        m.ambient[i] = (m.ambient[i] + off.ambient[i] * weight).max(0.0);
+                    }
+                    m.shininess = (m.shininess + off.specularity * weight).max(0.0);
+                }
+            };
+            for off in offsets {
+                if let Some(mi) = off.material {
+                    if let Some(m) = mats.get_mut(mi as usize) {
+                        apply_one(m, off);
+                    }
+                } else {
+                    for m in mats.iter_mut() {
+                        apply_one(m, off);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn has_material_morphs(model: &pmx::PmxModel) -> bool {
+    model.morphs.iter().any(|m| {
+        matches!(
+            m.kind,
+            pmx::PmxMorphKind::Material(_)
+                | pmx::PmxMorphKind::Group(_)
+                | pmx::PmxMorphKind::Flip(_)
+        )
+    })
+}
+
 fn visible_at(keys: &[(u32, bool)], frame: u32) -> bool {
     if keys.is_empty() {
         return true;
@@ -1574,13 +1653,42 @@ fn run_offline_render(
         }
 
         for actor in &actors {
-            if !actor.visibility_keys.is_empty() {
-                let vis = visible_at(&actor.visibility_keys, vmd_frame);
+            let actor_hidden =
+                !actor.visibility_keys.is_empty() && !visible_at(&actor.visibility_keys, vmd_frame);
+            if actor_hidden {
                 gpu_scene.set_slice_hidden(
                     actor.slice.material_offset,
                     actor.slice.material_count,
-                    !vis,
+                    true,
                 );
+                continue;
+            }
+            if !actor.visibility_keys.is_empty() {
+                gpu_scene.set_slice_hidden(
+                    actor.slice.material_offset,
+                    actor.slice.material_count,
+                    false,
+                );
+            }
+            if let Some(m) = &actor.pmx_opt {
+                if !actor.morph_tracks.is_empty() && has_material_morphs(m) {
+                    let start = actor.slice.material_offset;
+                    let end = start
+                        .saturating_add(actor.slice.material_count)
+                        .min(composite_scene.materials.len());
+                    let mut mats = composite_scene.materials[start.min(end)..end].to_vec();
+                    for (midx, &w) in actor.morph_weights.iter().enumerate() {
+                        if w.abs() > 1e-5 {
+                            accumulate_material_morphs(m, midx, w, 0, &mut mats);
+                        }
+                    }
+                    for (li, mat) in mats.iter().enumerate() {
+                        let u = mat.to_uniform();
+                        let hidden = mat.diffuse[3] <= 0.001;
+                        let is_trans = mat.diffuse[3] < 0.98;
+                        gpu_scene.update_material_uniform(&ctx.queue, start + li, &u, hidden, is_trans);
+                    }
+                }
             }
         }
 
