@@ -49,7 +49,8 @@ struct MmnBulletJointDesc {
 extern "C" {
     fn mmn_bullet_world_create(gravity_y: f32) -> *mut MmnBulletWorld;
     fn mmn_bullet_world_destroy(world: *mut MmnBulletWorld);
-    fn mmn_bullet_world_add_body(world: *mut MmnBulletWorld, desc: *const MmnBulletBodyDesc) -> i32;
+    fn mmn_bullet_world_add_body(world: *mut MmnBulletWorld, desc: *const MmnBulletBodyDesc)
+        -> i32;
     fn mmn_bullet_world_add_joint_6dof(
         world: *mut MmnBulletWorld,
         desc: *const MmnBulletJointDesc,
@@ -218,10 +219,7 @@ impl BulletPhysicsRig {
             }
             bt_indices.push(bt_idx);
 
-            let bone_index = rb
-                .bone
-                .map(|i| i as usize)
-                .filter(|&i| i < skeleton.len());
+            let bone_index = rb.bone.map(|i| i as usize).filter(|&i| i < skeleton.len());
             let (body_in_bone, bone_in_body) = if let Some(bi) = bone_index {
                 let bone_bind = Mat4::from_translation(skeleton.bones()[bi].bind_position);
                 let body_bind = Mat4::from_rotation_translation(mmd_rot, mmd_pos);
@@ -253,13 +251,22 @@ impl BulletPhysicsRig {
             let bt_a = bt_indices[ai];
             let bt_b = bt_indices[bi];
             let mmd_pos = Vec3::from_array(j.position);
-            let mmd_rot = Quat::from_euler(EulerRot::YXZ, j.rotation[1], j.rotation[0], j.rotation[2]);
+            let mmd_rot =
+                Quat::from_euler(EulerRot::YXZ, j.rotation[1], j.rotation[0], j.rotation[2]);
             let bt_pos = mmd_to_bt_pos(mmd_pos);
             let bt_rot = mmd_to_bt_quat(mmd_rot);
 
             // Z-mirror linear & angular limits cleanly.
-            let pmin = Vec3::new(j.translation_min[0], j.translation_min[1], -j.translation_max[2]);
-            let pmax = Vec3::new(j.translation_max[0], j.translation_max[1], -j.translation_min[2]);
+            let pmin = Vec3::new(
+                j.translation_min[0],
+                j.translation_min[1],
+                -j.translation_max[2],
+            );
+            let pmax = Vec3::new(
+                j.translation_max[0],
+                j.translation_max[1],
+                -j.translation_min[2],
+            );
             let rmin = Vec3::new(-j.rotation_max[0], -j.rotation_max[1], j.rotation_min[2]);
             let rmax = Vec3::new(-j.rotation_min[0], -j.rotation_min[1], j.rotation_max[2]);
             let desc = MmnBulletJointDesc {
@@ -276,8 +283,8 @@ impl BulletPhysicsRig {
             };
             let ok = unsafe { mmn_bullet_world_add_joint_6dof(world.as_ptr(), &desc) };
             if ok {
-                let locked = (pmax - pmin).abs().max_element() < 1e-4
-                    && pmin.abs().max_element() < 1e-4;
+                let locked =
+                    (pmax - pmin).abs().max_element() < 1e-4 && pmin.abs().max_element() < 1e-4;
                 if locked {
                     if let (Some((pa, ra)), Some((pb, rb))) = (
                         get_transform(world.as_ptr(), bt_a),
@@ -431,9 +438,8 @@ impl BulletPhysicsRig {
                         bone_mmd_world.w_axis = state.world_matrices[bone_idx].w_axis;
                     }
                     if bone_mmd_world.is_finite() {
-                        let abp = mmd_to_bt_pos(
-                            (bone_mmd_world * body.body_in_bone).w_axis.truncate(),
-                        );
+                        let abp =
+                            mmd_to_bt_pos((bone_mmd_world * body.body_in_bone).w_axis.truncate());
                         if abp.is_finite() {
                             let pa = abp.to_array();
                             let ra = br.to_array();

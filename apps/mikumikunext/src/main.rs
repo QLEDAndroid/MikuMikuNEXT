@@ -219,7 +219,12 @@ impl App {
                 } else {
                     let step_dt = dt.clamp(1.0 / 240.0, 1.0 / 30.0);
                     let collision_steps = if step_dt > 1.0 / 50.0 { 2 } else { 1 };
-                    sess.step_and_sync(skeleton, &mut self.skeleton_state, step_dt, collision_steps);
+                    sess.step_and_sync(
+                        skeleton,
+                        &mut self.skeleton_state,
+                        step_dt,
+                        collision_steps,
+                    );
                 }
                 self.last_phys_ms = t_phys.elapsed().as_secs_f32() * 1000.0;
             } else {
@@ -760,13 +765,8 @@ fn load_pmx_bundle(
 
     let physics_session = if let Some(backend) = physics_backend {
         if !m.rigid_bodies.is_empty() {
-            let mut sess = PmxPhysicsSession::from_pmx(
-                backend,
-                &m.rigid_bodies,
-                &m.joints,
-                &skeleton,
-                60,
-            )?;
+            let mut sess =
+                PmxPhysicsSession::from_pmx(backend, &m.rigid_bodies, &m.joints, &skeleton, 60)?;
             sess.reset_to_pose(&skeleton_state);
             Some(sess)
         } else {
@@ -788,7 +788,10 @@ fn load_pmx_bundle(
     })
 }
 
-fn load_model(model_path: Option<&Path>, physics_backend: Option<PhysicsBackend>) -> Result<LoadedModel> {
+fn load_model(
+    model_path: Option<&Path>,
+    physics_backend: Option<PhysicsBackend>,
+) -> Result<LoadedModel> {
     let Some(path) = model_path else {
         return Ok(LoadedModel {
             scene: RenderScene::placeholder_scene(),
@@ -994,8 +997,7 @@ fn sample_indexed_morphs(tracks: &[(usize, Vec<(u32, f32)>)], frame: f32, out: &
 fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
-    let phys_backend =
-        PhysicsBackend::parse_flag(&args.physics).map_err(|e| anyhow::anyhow!(e))?;
+    let phys_backend = PhysicsBackend::parse_flag(&args.physics).map_err(|e| anyhow::anyhow!(e))?;
     let mut loaded = load_model(args.model.as_deref(), phys_backend)?;
     if let Some(emd_path) = &args.emd {
         let doc = EmdDocument::load(emd_path)
