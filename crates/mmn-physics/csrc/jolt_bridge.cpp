@@ -323,8 +323,8 @@ bool mmn_jolt_world_add_body(
     const JPH::Quat rot = to_jolt_quat(desc->rotation_xyzw);
 
     JPH::BodyCreationSettings settings(shape, pos, rot, motion, layer);
-    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 2.2f);
-    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 3.5f);
+    settings.mLinearDamping = std::clamp(desc->linear_damping, 0.0f, 1.8f);
+    settings.mAngularDamping = std::clamp(desc->angular_damping, 0.0f, 3.0f);
     settings.mRestitution = std::clamp(desc->restitution, 0.0f, 1.0f);
     settings.mFriction = std::max(0.0f, desc->friction);
     settings.mMaxLinearVelocity = 14.0f;
@@ -435,10 +435,11 @@ bool mmn_jolt_world_add_joint_6dof(
             // In PMX/Bullet, zero angular limits with nonzero spring stiffness act as a
             // flexible spring joint. Scale slack inversely with sqrt(rspr) so structural
             // joints hold shape while soft skirt/hair springs drape cleanly without clipping.
+            const float base = (desc->rotation_spring[i] <= 100.0f) ? 0.62f : 0.55f;
             const float lim = std::clamp(
-                0.55f / std::sqrt(1.0f + desc->rotation_spring[i] * 0.01f),
+                base / std::sqrt(1.0f + desc->rotation_spring[i] * 0.01f),
                 0.30f,
-                0.55f
+                base
             );
             settings.SetLimitedAxis(axis, -lim, lim);
         } else {
@@ -448,11 +449,14 @@ bool mmn_jolt_world_add_joint_6dof(
             // Keep PMX angular restoring springs soft and well-damped relative to gravity
             // so hair/skirts drape calmly without whipping outward or curling upward on floors.
             const float freq = std::clamp(std::sqrt(desc->rotation_spring[i]) * 0.022f, 0.015f, 0.28f);
-            settings.mMotorSettings[axis] = JPH::MotorSettings(
+            JPH::MotorSettings ms(
                 JPH::ESpringMode::FrequencyAndDamping,
                 freq,
                 0.90f
             );
+            // Cap angular motor torque so floor-resting capes/cloth flatten under 1g gravity.
+            ms.SetTorqueLimit(0.85f);
+            settings.mMotorSettings[axis] = ms;
         }
     }
 
