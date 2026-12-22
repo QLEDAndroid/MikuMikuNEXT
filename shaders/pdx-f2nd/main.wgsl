@@ -130,36 +130,39 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Half-Lambert wrap with lifted warm-mauve shadow floor (soft lower-skirt transition) and clean PCF shadow map.
+    // Moody concert key vs deep royal-violet shadow floor & clean PCF shadow map.
     let vis = sample_shadow(in.world_pos, n, l);
     let eff_vis = select(vis, 0.70 + 0.30 * vis, cls == 1);
     let ndotl = dot(n, l);
-    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.68 + 0.32 * eff_vis), 0.0, 1.0), 0.72);
-    let warm_fill = select(vec3<f32>(0.54, 0.50, 0.58), vec3<f32>(0.68, 0.53, 0.52), cls == 1);
-    let key_tint = vec3<f32>(1.10, 1.05, 1.00);
+    let hl = pow(clamp((ndotl * 0.5 + 0.5) * (0.58 + 0.42 * eff_vis), 0.0, 1.0), 0.92);
+    let warm_fill = select(vec3<f32>(0.28, 0.20, 0.42), vec3<f32>(0.62, 0.40, 0.48), cls == 1);
+    let key_tint = vec3<f32>(1.24, 1.08, 0.94);
     var lit = albedo * mix(warm_fill, key_tint, hl);
 
     // Warm peach skin glow.
     if cls == 1 {
-        let sss = vec3<f32>(1.0, 0.62, 0.48) * pow(clamp(1.0 - max(ndotl, 0.0), 0.0, 1.0), 1.6) * 0.28;
+        let sss = vec3<f32>(1.0, 0.50, 0.42) * pow(clamp(1.0 - max(ndotl, 0.0), 0.0, 1.0), 1.5) * 0.36;
         lit = lit + albedo * sss;
     } else if cls == 5 {
         lit = albedo;
     }
 
-    // Light-gated soft golden-white rim (disabled on eyes) & tightened cloth specular (no blurry stomach blob).
+    // Bright golden-magenta concert rim + velvet cloth grazing sheen.
     let ndoth = max(dot(n, h), 0.0);
-    let fres = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 2.1);
-    let rim_gate = smoothstep(-0.15, 0.55, ndotl) * eff_vis;
-    let rim = select(vec3<f32>(1.0, 0.94, 0.80) * fres * rim_gate * 0.22, vec3<f32>(0.0), cls == 5);
+    let ndotv_inv = clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0);
+    let fres = pow(ndotv_inv, 2.0);
+    let rim_gate = smoothstep(-0.18, 0.45, ndotl) * eff_vis;
+    let rim_col = mix(vec3<f32>(1.0, 0.84, 0.58), vec3<f32>(0.92, 0.54, 1.0), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let rim = select(rim_col * fres * rim_gate * 0.62, vec3<f32>(0.0), cls == 5);
+    let velvet = select(albedo * pow(ndotv_inv, 2.8) * 0.34 * (0.4 + 0.6 * eff_vis), vec3<f32>(0.0), cls == 5 || cls == 1);
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
     let th = dot(tangent, h);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
-    let hair_sheen = mix(albedo, vec3<f32>(1.0, 0.96, 0.88), 0.55) * pow(sin_th, 22.0) * smoothstep(-0.05, 0.35, ndotl) * vis * 0.40;
-    let tights_sheen = mix(albedo, vec3<f32>(0.90, 0.92, 1.0), 0.30) * pow(ndoth, 24.0) * 0.14 * vis;
-    let spec_base = vec3<f32>(1.0, 0.96, 0.88) * pow(ndoth, 36.0) * 0.08 * vis;
+    let hair_sheen = mix(albedo, vec3<f32>(1.0, 0.90, 0.72), 0.55) * pow(sin_th, 20.0) * smoothstep(-0.05, 0.35, ndotl) * vis * 0.52;
+    let tights_sheen = mix(albedo, vec3<f32>(0.90, 0.82, 1.0), 0.32) * pow(ndoth, 22.0) * 0.16 * vis;
+    let spec_base = velvet + vec3<f32>(1.0, 0.92, 0.82) * pow(ndoth, 34.0) * 0.09 * vis;
     let spec_non_eye = select(select(spec_base, tights_sheen, cls == 4), hair_sheen, cls == 2);
-    let spec = select(spec_non_eye, vec3<f32>(1.0) * pow(ndoth, 96.0) * 0.45, cls == 5);
+    let spec = select(spec_non_eye, vec3<f32>(0.95) * pow(ndoth, 96.0) * 0.45, cls == 5);
 
     let softbox = pow(max(dot(n, safe_norm(vec3<f32>(0.24, 0.88, -0.40))), 0.0), 4.0) * vec3<f32>(0.24, 0.24, 0.28);
     let hemi_ibl = mix(raycast.ground_color.rgb * 1.08, raycast.sky_color.rgb * 1.12, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) + softbox;

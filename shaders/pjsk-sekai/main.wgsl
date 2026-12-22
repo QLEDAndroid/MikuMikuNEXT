@@ -121,8 +121,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let h = safe_norm(l + v);
     let cls = i32(material.flags_edge_scale.w + 0.5);
 
-    // Balanced anime saturation (vibrant teal hair, gentle on skin/blouses to preserve detail).
-    let sat_amount = select(select(1.12, 1.28, cls == 2), 1.04, cls == 1);
+    // Vivid bright high-key pastel saturation.
+    let sat_amount = select(select(1.18, 1.34, cls == 2), 1.06, cls == 1);
     var albedo = boost_saturation(tex.rgb * material.diffuse.rgb, sat_amount);
     let env_mode = i32(material.ambient_env.w + 0.5);
     var sphere_add = vec3<f32>(0.0);
@@ -141,20 +141,20 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let has_uv2 = abs(in.uv2.x) + abs(in.uv2.y) > 1e-4;
     let uv2_bias = select(0.0, clamp(in.uv2.x - 0.5, -0.3, 0.3), has_uv2);
 
-    // Distinct lavender cloth shadow (~0.62 luma) & subtle warm-peach cheek/chin skin cel shading.
+    // Bright high-key pastel lavender-pink shadow band & warm rosy cheek glow.
     let vis = sample_shadow(in.world_pos, n, l);
     let ndotl_raw = dot(n, l);
-    let eff_vis = select(vis, 0.68 + 0.32 * vis, cls == 1);
+    let eff_vis = select(vis, 0.72 + 0.28 * vis, cls == 1);
     let ndotl = ndotl_raw * eff_vis + uv2_bias;
     let ndoth = max(dot(n, h), 0.0);
-    let cel_cloth = smoothstep(-0.04, 0.08, ndotl);
-    let cel_skin = smoothstep(-0.08, 0.22, ndotl);
+    let cel_cloth = smoothstep(-0.06, 0.12, ndotl);
+    let cel_skin = smoothstep(-0.12, 0.24, ndotl);
     let cel = select(cel_cloth, cel_skin, cls == 1);
-    let cloth_shadow = select(vec3<f32>(0.41, 0.40, 0.58), vec3<f32>(0.38, 0.42, 0.60), cls == 2);
-    let shadow_col = select(cloth_shadow, vec3<f32>(0.64, 0.48, 0.50), cls == 1);
-    let lit_col = select(vec3<f32>(0.70, 0.73, 0.77), vec3<f32>(0.75, 0.70, 0.68), cls == 1);
-    let skin_cheek_wrap = select(vec3<f32>(0.0), vec3<f32>(0.08, 0.03, 0.025) * smoothstep(0.65, 0.05, max(ndotl_raw, 0.0)), cls == 1);
-    let shade = select(mix(shadow_col, lit_col, cel) - skin_cheek_wrap, vec3<f32>(1.0), cls == 5);
+    let cloth_shadow = select(vec3<f32>(0.56, 0.50, 0.74), vec3<f32>(0.48, 0.56, 0.78), cls == 2);
+    let shadow_col = select(cloth_shadow, vec3<f32>(0.84, 0.60, 0.66), cls == 1);
+    let lit_col = select(vec3<f32>(0.86, 0.88, 0.92), vec3<f32>(0.86, 0.80, 0.80), cls == 1);
+    let cheek_glow = select(vec3<f32>(0.0), vec3<f32>(0.12, 0.03, 0.05) * smoothstep(0.55, 0.05, abs(ndotl_raw - 0.32)), cls == 1);
+    let shade = select(mix(shadow_col, lit_col, cel) + cheek_glow, vec3<f32>(1.0), cls == 5);
 
     // Kajiya-Kay hair ring, soft satin sheen on boots/tights/cloth (no jagged chrome stripes), corneal glint on eyes.
     let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
@@ -176,7 +176,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let rim_default = smoothstep(0.50, 0.66, ndotv_inv) * rim_gate * 0.52;
     let rim_tights = pow(ndotv_inv, 3.0) * rim_gate * 0.22;
     let rim_term = select(rim_default, rim_tights, cls == 4);
-    let rim = select(mix(vec3<f32>(0.52, 0.98, 1.0), raycast.sky_color.rgb, 0.30) * rim_term, vec3<f32>(0.0), cls == 5);
+    let rim = select(mix(vec3<f32>(0.50, 0.96, 1.0), vec3<f32>(1.0, 0.66, 0.88), clamp(-n.x * 0.5 + 0.5, 0.0, 1.0)) * rim_term, vec3<f32>(0.0), cls == 5);
 
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
     let out_rgb = max((albedo * shade + stage_fill + spec + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));

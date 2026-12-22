@@ -228,20 +228,23 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let spec_brdf = (d * g * f) / max(4.0 * ndotv * max(ndotl, 0.001), 0.001);
 
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metalness);
-    let light_intensity = raycast.params.x;
-    let direct_color = vec3<f32>(1.0, 0.985, 0.96) * light_intensity;
+    let light_intensity = raycast.params.x * 1.28;
+    let direct_color = vec3<f32>(1.0, 0.975, 0.94) * light_intensity;
     let diffuse_direct = kd * albedo / PI * npr_factor * direct_color * shadow_vis * PI;
-    let specular_direct = spec_brdf * max(ndotl, 0.0) * direct_color * shadow_vis * 0.45;
+    let specular_direct = spec_brdf * max(ndotl, 0.0) * direct_color * shadow_vis * 0.58;
 
     // Fake subsurface scattering (warm wrap lighting near terminator).
-    let sss_wrap = clamp((ndotl_raw + 0.35) / 1.35, 0.0, 1.0) * (1.0 - ndotl);
-    let sss = albedo * vec3<f32>(1.0, 0.42, 0.28) * sss_wrap * 0.14 * (0.35 + 0.65 * shadow_vis);
+    let sss_wrap = clamp((ndotl_raw + 0.38) / 1.38, 0.0, 1.0) * (1.0 - ndotl);
+    let sss = albedo * vec3<f32>(1.0, 0.40, 0.28) * sss_wrap * 0.20 * (0.35 + 0.65 * shadow_vis);
 
-    // Procedural HDR studio/stage IBL ambient (cool sky softbox + warm-mauve stage bounce).
+    // Vivid procedural HDR sky + multi-softbox GGX studio reflections.
+    let refl = reflect(-v, n);
     let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    let softbox = pow(max(dot(n, safe_normalize(vec3<f32>(0.22, 0.90, -0.36))), 0.0), 4.0) * vec3<f32>(0.24, 0.26, 0.30);
-    let ibl_ambient = mix(raycast.ground_color.rgb * 1.05, raycast.sky_color.rgb * 1.12, hemi_t) + softbox;
-    let ambient = albedo * (ibl_ambient * 0.58 + material.ambient_env.rgb * 0.24) * ao_val;
+    let softbox_top = pow(max(dot(refl, safe_normalize(vec3<f32>(0.22, 0.90, -0.36))), 0.0), 8.0) * vec3<f32>(0.42, 0.48, 0.58);
+    let softbox_side = pow(max(dot(refl, safe_normalize(vec3<f32>(-0.78, 0.34, -0.52))), 0.0), 10.0) * vec3<f32>(0.36, 0.26, 0.20);
+    let ibl_spec = (softbox_top + softbox_side) * (1.0 - roughness * 0.72) * f * (0.4 + 0.6 * ao_val);
+    let ibl_ambient = mix(raycast.ground_color.rgb * 0.85, raycast.sky_color.rgb * 1.18, hemi_t);
+    let ambient = albedo * (ibl_ambient * 0.50 + material.ambient_env.rgb * 0.20) * ao_val + ibl_spec;
 
     // Light-gated view-dependent Fresnel rim reflection.
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * shadow_vis;

@@ -138,45 +138,45 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let vis = sample_shadow(in.world_pos, n, l);
-    let cool_shadow = vec3<f32>(0.24, 0.27, 0.36);
-    let key_col = vec3<f32>(1.18, 1.14, 1.08) * max(raycast.params.x * 0.85, 0.9);
+    let cool_shadow = vec3<f32>(0.18, 0.24, 0.42);
+    let key_col = vec3<f32>(1.26, 1.18, 1.06) * max(raycast.params.x * 0.90, 0.95);
     let lit_term = clamp(ndotl * vis, 0.0, 1.0);
 
-    var diffuse = albedo * mix(cool_shadow, key_col, smoothstep(0.05, 0.65, lit_term));
+    var diffuse = albedo * mix(cool_shadow, key_col, smoothstep(0.04, 0.58, lit_term));
     var spec = vec3<f32>(0.0);
-    let fres = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.4);
-    let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * vis;
-    var rim = vec3<f32>(0.55, 0.86, 1.0) * fres * rim_gate * max(raycast.params.z, 0.25) * 2.2;
+    let fres = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.2);
+    let rim_gate = smoothstep(-0.15, 0.50, ndotl_raw) * vis;
+    var rim = vec3<f32>(0.42, 0.88, 1.0) * fres * rim_gate * max(raycast.params.z, 0.28) * 2.4;
 
     if cls == 1 {
-        // Skin: smooth warm peach SSS terminator without muddy self-shadow blotches.
-        let skin_vis = 0.65 + 0.35 * vis;
-        let wrap = clamp((ndotl_raw + 0.48) / 1.48, 0.0, 1.0) * skin_vis;
-        let sss = vec3<f32>(1.0, 0.50, 0.38) * exp(-pow((ndotl_raw + 0.05) * 3.2, 2.0)) * 0.36;
-        diffuse = albedo * mix(vec3<f32>(0.68, 0.48, 0.46), key_col * 0.96, wrap) + albedo * sss;
-        spec = vec3<f32>(0.12) * pow(ndoth, 20.0) * skin_vis;
-        rim = vec3<f32>(1.0, 0.80, 0.70) * fres * rim_gate * 0.45;
+        // Skin: smooth warm rose-coral SSS terminator without muddy self-shadow blotches.
+        let skin_vis = 0.68 + 0.32 * vis;
+        let wrap = clamp((ndotl_raw + 0.46) / 1.46, 0.0, 1.0) * skin_vis;
+        let sss = vec3<f32>(1.0, 0.36, 0.32) * exp(-pow((ndotl_raw + 0.04) * 3.0, 2.0)) * 0.52;
+        diffuse = albedo * mix(vec3<f32>(0.68, 0.46, 0.50), key_col * 0.92, wrap) + albedo * sss;
+        spec = vec3<f32>(0.14) * pow(ndoth, 20.0) * skin_vis;
+        rim = vec3<f32>(1.0, 0.72, 0.66) * fres * rim_gate * 0.58;
     } else if cls == 2 {
-        // Hair: Kajiya-Kay / angel-ring specular halo preserving turquoise saturation.
+        // Hair: bright luminous curved Kajiya-Kay angel-ring halo preserving vivid hair hue.
         let tangent = safe_norm(cross(n, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(0.0, 0.35, 0.0));
         let th = dot(tangent, h);
         let sin_th = sqrt(max(1.0 - th * th, 0.0));
-        let angel_ring = pow(sin_th, 18.0) * smoothstep(-0.1, 0.3, ndotl_raw);
-        spec = mix(albedo, vec3<f32>(0.85, 1.0, 1.0), 0.7) * (angel_ring * 0.45 + pow(ndoth, 56.0) * 0.35) * vis;
-        rim = vec3<f32>(0.50, 0.95, 1.0) * fres * rim_gate * 1.35;
+        let angel_ring = pow(sin_th, 16.0) * smoothstep(-0.08, 0.28, ndotl_raw);
+        spec = mix(albedo, vec3<f32>(0.78, 1.0, 1.0), 0.72) * (angel_ring * 0.82 + pow(ndoth, 40.0) * 0.24) * vis;
+        rim = vec3<f32>(0.42, 0.96, 1.0) * fres * rim_gate * 1.45;
     } else if cls == 4 || cls == 6 {
-        // Tights / Metal: glossy arcade Fresnel vinyl/metallic sheen.
-        spec = mix(albedo, vec3<f32>(1.0), 0.65) * (pow(ndoth, 52.0) * 1.45 + fres * 0.55);
-        rim = vec3<f32>(0.75, 0.90, 1.0) * fres * rim_gate * 1.25;
+        // Tights / Boots / Metal: glossy clearcoat arcade vinyl sheen + crisp Fresnel rim.
+        spec = mix(albedo, vec3<f32>(0.92, 0.98, 1.0), 0.58) * (pow(ndoth, 28.0) * 0.48 + fres * 0.38) * (0.55 + 0.45 * vis);
+        rim = vec3<f32>(0.68, 0.92, 1.0) * fres * rim_gate * 1.35;
     } else if cls == 5 {
         // Eye: preserve vivid iris clarity + sparkling corneal glint.
         diffuse = albedo * 1.25;
-        spec = vec3<f32>(1.3) * pow(ndoth, 88.0);
+        spec = vec3<f32>(0.95) * pow(ndoth, 88.0);
         rim = vec3<f32>(0.0);
     } else {
-        // Cloth: crisp specular sheen on sleeves/boots/skirt.
-        let sp = max(material.specular_power.w, 12.0);
-        spec = max(material.specular_power.xyz, vec3<f32>(0.22)) * (pow(ndoth, sp) * 0.95 + fres * 0.25) * vis;
+        // Cloth: crisp satin clearcoat highlight on pleated skirts/sleeves.
+        let sp = clamp(material.specular_power.w, 12.0, 32.0);
+        spec = max(material.specular_power.xyz, vec3<f32>(0.22)) * (pow(ndoth, sp) * 0.34 + fres * 0.20) * vis;
     }
 
     // Procedural HDR studio/stage IBL (cool overhead softbox + warm floor bounce).
