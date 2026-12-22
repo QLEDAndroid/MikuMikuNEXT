@@ -444,6 +444,20 @@ pub struct MaterialOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal_tex: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metallic_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ao_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_strength: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_intensity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_mask_tex: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roughness: Option<f32>,

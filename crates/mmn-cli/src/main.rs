@@ -205,6 +205,24 @@ enum Commands {
         #[arg(long, default_value_t = 1.5)]
         max_stretch: f32,
     },
+    /// Generate Sobel normal, roughness, and AO PBR maps from a diffuse texture (clean-room)
+    Texgen {
+        /// Source diffuse/albedo PNG/JPG texture
+        #[arg(long)]
+        diffuse: PathBuf,
+        /// Directory where generated PBR maps will be written
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Sobel normal-map strength multiplier
+        #[arg(long, default_value_t = 1.2)]
+        strength: f32,
+        /// Optional material name to update inside `--mmnmat`
+        #[arg(long)]
+        material: Option<String>,
+        /// Optional `.mmnmat` sidecar file to create/update with generated map paths
+        #[arg(long)]
+        mmnmat: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -728,6 +746,110 @@ fn main() -> Result<()> {
             if !passed {
                 anyhow::bail!("qa-suite failed one or more hard thresholds");
             }
+        }
+        Commands::Texgen {
+            diffuse,
+            out_dir,
+            strength,
+            material,
+            mmnmat,
+        } => {
+            std::fs::create_dir_all(&out_dir)
+                .with_context(|| format!("failed to create out-dir: {}", out_dir.display()))?;
+            let img = mmn_render::image::open(&diffuse)
+                .with_context(|| format!("failed to open diffuse: {}", diffuse.display()))?
+                .to_rgb8();
+            let (w, h) = img.dimensions();
+            let stem = diffuse
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("tex");
+            let luma_at = |x: i32, y: i32| -> f32 {
+                let cx = x.clamp(0, w as i32 - 1) as u32;
+                let cy = y.clamp(0, h as i32 - 1) as u32;
+                let [r, g, b] = img.get_pixel(cx, cy).0;
+                (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0
+            };
+
+            let mut normal_img = mmn_render::image::RgbImage::new(w, h);
+            let mut rough_img = mmn_render::image::RgbImage::new(w, h);
+            let mut ao_img = mmn_render::image::RgbImage::new(w, h);
+            let s = strength.clamp(0.05, 6.0);
+
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    let tl = luma_at(x - 1, y - 1);
+                    let t = luma_at(x, y - 1);
+                    let tr = luma_at(x + 1, y - 1);
+                    let l = luma_at(x - 1, y);
+                    let c = luma_at(x, y);
+                    let r = luma_at(x + 1, y);
+                    let bl = luma_at(x - 1, y + 1);
+                    let b = luma_at(x, y + 1);
+                    let br = luma_at(x + 1, y + 1);
+
+                    let gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
+                    let gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
+                    let mut nx = -gx * s;
+                    let mut ny = -gy * s;
+                    let mut nz = 1.0_f32;
+                    let inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+                    nx *= inv;
+                    ny *= inv;
+                    nz *= inv;
+                    normal_img.put_pixel(
+                        x as u32,
+                        y as u32,
+                        mmn_render::image::Rgb([
+                            ((nx * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8,
+                            ((ny * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8,
+                            ((nz * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8,
+                        ]),
+                    );
+
+                    let edge = (gx * gx + gy * gy).sqrt();
+                    let rough = (0.48 + edge * 0.42 + (1.0 - c) * 0.14).clamp(0.18, 0.92);
+                    let rv = (rough * 255.0) as u8;
+                    rough_img.put_pixel(x as u32, y as u32, mmn_render::image::Rgb([rv, rv, rv]));
+
+                    let avg = (tl + t + tr + l + r + bl + b + br) * 0.125;
+                    let occ = (1.0 - ((avg - c).max(0.0) * 1.8)).clamp(0.55, 1.0);
+                    let av = (occ * 255.0) as u8;
+                    ao_img.put_pixel(x as u32, y as u32, mmn_render::image::Rgb([av, av, av]));
+                }
+            }
+
+            let normal_path = out_dir.join(format!("{stem}_normal.png"));
+            let rough_path = out_dir.join(format!("{stem}_roughness.png"));
+            let ao_path = out_dir.join(format!("{stem}_ao.png"));
+            normal_img.save(&normal_path)?;
+            rough_img.save(&rough_path)?;
+            ao_img.save(&ao_path)?;
+
+            if let (Some(mat_name), Some(mat_path)) = (&material, &mmnmat) {
+                let mut sidecar = if mat_path.is_file() {
+                    MaterialSidecar::load_from_path(mat_path)?
+                } else {
+                    MaterialSidecar::default()
+                };
+                let entry = sidecar.materials.entry(mat_name.clone()).or_default();
+                entry.normal_map = Some(normal_path.to_string_lossy().to_string());
+                entry.roughness_map = Some(rough_path.to_string_lossy().to_string());
+                entry.ao_map = Some(ao_path.to_string_lossy().to_string());
+                entry.normal_strength = Some(s);
+                sidecar.save_to_path(mat_path)?;
+            }
+
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "diffuse": diffuse.display().to_string(),
+                    "normal_map": normal_path.display().to_string(),
+                    "roughness_map": rough_path.display().to_string(),
+                    "ao_map": ao_path.display().to_string(),
+                    "size": format!("{w}x{h}"),
+                }))?
+            );
         }
     }
     Ok(())

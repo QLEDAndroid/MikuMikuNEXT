@@ -35,6 +35,8 @@ pub struct MaterialUniform {
     pub ambient_env: [f32; 4],
     pub edge_color: [f32; 4],
     pub flags_edge_scale: [f32; 4],
+    /// x = normal_strength, y = emissive_intensity, z = roughness_override (<0 auto), w = metalness_override (<0 auto)
+    pub pbr_params: [f32; 4],
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +58,15 @@ pub struct RenderMaterial {
     pub internal_toon: Option<u8>,
     pub sphere_path: Option<PathBuf>,
     pub environment_mode: u8,
+    pub normal_path: Option<PathBuf>,
+    pub roughness_path: Option<PathBuf>,
+    pub metallic_path: Option<PathBuf>,
+    pub ao_path: Option<PathBuf>,
+    pub emissive_path: Option<PathBuf>,
+    pub normal_strength: f32,
+    pub emissive_intensity: f32,
+    pub roughness_override: f32,
+    pub metallic_override: f32,
 }
 
 impl RenderMaterial {
@@ -86,6 +97,20 @@ impl RenderMaterial {
                 if self.draw_edge { 1.0 } else { 0.0 },
                 if self.sphere_path.is_some() { 1.0 } else { 0.0 },
                 self.material_class.id_number() as f32,
+            ],
+            pbr_params: [
+                if self.normal_path.is_some() {
+                    self.normal_strength
+                } else {
+                    0.0
+                },
+                if self.emissive_path.is_some() {
+                    self.emissive_intensity
+                } else {
+                    0.0
+                },
+                self.roughness_override,
+                self.metallic_override,
             ],
         }
     }
@@ -190,6 +215,15 @@ impl RenderScene {
                 internal_toon,
                 sphere_path: resolve_tex(mat.environment),
                 environment_mode: mat.environment_mode,
+                normal_path: None,
+                roughness_path: None,
+                metallic_path: None,
+                ao_path: None,
+                emissive_path: None,
+                normal_strength: 1.0,
+                emissive_intensity: 0.0,
+                roughness_override: -1.0,
+                metallic_override: -1.0,
             });
             cursor = cursor.saturating_add(count);
         }
@@ -373,6 +407,15 @@ impl RenderScene {
                 internal_toon: None,
                 sphere_path: None,
                 environment_mode: 0,
+                normal_path: None,
+                roughness_path: None,
+                metallic_path: None,
+                ao_path: None,
+                emissive_path: None,
+                normal_strength: 1.0,
+                emissive_intensity: 0.0,
+                roughness_override: -1.0,
+                metallic_override: -1.0,
             }],
             bone_matrices: vec![Mat4::IDENTITY.to_cols_array_2d()],
             morph_deltas: vec![[0.0; 4]; 4],
@@ -460,6 +503,33 @@ impl RenderScene {
             }
             if let Some(p) = &ov.albedo_tex {
                 mat.texture_path = Some(PathBuf::from(p));
+            }
+            if let Some(p) = ov.normal_map.as_ref().or(ov.normal_tex.as_ref()) {
+                mat.normal_path = Some(PathBuf::from(p));
+            }
+            if let Some(p) = &ov.roughness_map {
+                mat.roughness_path = Some(PathBuf::from(p));
+            }
+            if let Some(p) = &ov.metallic_map {
+                mat.metallic_path = Some(PathBuf::from(p));
+            }
+            if let Some(p) = &ov.ao_map {
+                mat.ao_path = Some(PathBuf::from(p));
+            }
+            if let Some(p) = &ov.emissive_map {
+                mat.emissive_path = Some(PathBuf::from(p));
+            }
+            if let Some(v) = ov.normal_strength.or(ov.normal_scale) {
+                mat.normal_strength = v.clamp(0.0, 4.0);
+            }
+            if let Some(v) = ov.emissive_intensity {
+                mat.emissive_intensity = v.max(0.0);
+            }
+            if let Some(v) = ov.roughness {
+                mat.roughness_override = v.clamp(0.04, 1.0);
+            }
+            if let Some(v) = ov.metalness {
+                mat.metallic_override = v.clamp(0.0, 1.0);
             }
             if let Some(v) = ov.double_sided {
                 mat.double_sided = v;

@@ -73,6 +73,10 @@ pub fn registered_tools() -> Vec<McpToolDescriptor> {
             name: "write_mmnscene",
             description: "Write or update a `.mmnscene` TOML lighting/post-process scene file.",
         },
+        McpToolDescriptor {
+            name: "texgen",
+            description: "Generate Sobel normal, roughness, and AO maps from a diffuse texture and optionally update `.mmnmat`.",
+        },
     ]
 }
 

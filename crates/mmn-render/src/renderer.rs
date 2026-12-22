@@ -137,6 +137,7 @@ pub struct MmdRenderer {
     default_white_view: wgpu::TextureView,
     default_toon_view: wgpu::TextureView,
     default_black_view: wgpu::TextureView,
+    default_normal_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     post_bgl: wgpu::BindGroupLayout,
     composite_bgl: wgpu::BindGroupLayout,
@@ -226,6 +227,11 @@ impl MmdRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                tex_entry(5),
+                tex_entry(6),
+                tex_entry(7),
+                tex_entry(8),
+                tex_entry(9),
             ],
         });
 
@@ -614,6 +620,7 @@ impl MmdRenderer {
 
         let default_white_view = create_solid_texture(device, queue, [255, 255, 255, 255]);
         let default_black_view = create_solid_texture(device, queue, [0, 0, 0, 255]);
+        let default_normal_view = create_solid_texture(device, queue, [128, 128, 255, 255]);
         let default_toon_view = create_default_toon_texture(device, queue);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -758,6 +765,7 @@ impl MmdRenderer {
             default_white_view,
             default_toon_view,
             default_black_view,
+            default_normal_view,
             sampler,
             post_bgl,
             composite_bgl,
@@ -1097,6 +1105,31 @@ impl MmdRenderer {
                 .as_deref()
                 .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
                 .unwrap_or_else(|| (self.default_black_view.clone(), false));
+            let (normal_view, _) = mat
+                .normal_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| (self.default_normal_view.clone(), false));
+            let (roughness_view, _) = mat
+                .roughness_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| (self.default_white_view.clone(), false));
+            let (metallic_view, _) = mat
+                .metallic_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| (self.default_white_view.clone(), false));
+            let (ao_view, _) = mat
+                .ao_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| (self.default_white_view.clone(), false));
+            let (emissive_view, _) = mat
+                .emissive_path
+                .as_deref()
+                .and_then(|p| load_texture_cached(device, queue, p, &mut tex_cache))
+                .unwrap_or_else(|| (self.default_black_view.clone(), false));
 
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("mmn-material-bg"),
@@ -1121,6 +1154,26 @@ impl MmdRenderer {
                     wgpu::BindGroupEntry {
                         binding: 4,
                         resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&normal_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&roughness_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&metallic_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&ao_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: wgpu::BindingResource::TextureView(&emissive_view),
                     },
                 ],
             });

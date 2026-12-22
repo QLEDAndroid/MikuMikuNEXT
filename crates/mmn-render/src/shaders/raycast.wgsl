@@ -24,6 +24,7 @@ struct MaterialUniform {
     ambient_env: vec4<f32>,
     edge_color: vec4<f32>,
     flags_edge_scale: vec4<f32>,
+    pbr_params: vec4<f32>, // x=normal_strength, y=emissive_intensity, z=roughness_override, w=metalness_override
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
@@ -36,6 +37,11 @@ struct MaterialUniform {
 @group(1) @binding(2) var toon_tex: texture_2d<f32>;
 @group(1) @binding(3) var sphere_tex: texture_2d<f32>;
 @group(1) @binding(4) var tex_sampler: sampler;
+@group(1) @binding(5) var normal_tex: texture_2d<f32>;
+@group(1) @binding(6) var roughness_tex: texture_2d<f32>;
+@group(1) @binding(7) var metallic_tex: texture_2d<f32>;
+@group(1) @binding(8) var ao_tex: texture_2d<f32>;
+@group(1) @binding(9) var emissive_tex: texture_2d<f32>;
 
 struct VertexIn {
     @location(0) pos_edge: vec4<f32>,
@@ -59,6 +65,23 @@ fn safe_normalize(v: vec3<f32>) -> vec3<f32> {
         return v * inverseSqrt(len_sq);
     }
     return vec3<f32>(0.0, 1.0, 0.0);
+}
+
+// Clean-room screen-space cotangent frame for tangent-space normal mapping (zero vertex format change).
+fn perturb_normal(n: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_rgb: vec3<f32>, strength: f32) -> vec3<f32> {
+    let dp1 = dpdx(world_pos);
+    let dp2 = dpdy(world_pos);
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let dp2perp = cross(dp2, n);
+    let dp1perp = cross(n, dp1);
+    let t = dp2perp * duv1.x + dp1perp * duv2.x;
+    let b = dp2perp * duv1.y + dp1perp * duv2.y;
+    let invmax = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-8));
+    let tbn = mat3x3<f32>(t * invmax, b * invmax, n);
+    var mn = map_rgb * 2.0 - 1.0;
+    mn = vec3<f32>(mn.xy * strength, mn.z);
+    return safe_normalize(tbn * mn);
 }
 
 fn distribution_ggx(ndoth: f32, roughness: f32) -> f32 {
@@ -139,7 +162,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         discard;
     }
 
-    let n = safe_normalize(in.world_normal);
+    let n_geo = safe_normalize(in.world_normal);
+    let n_map = textureSample(normal_tex, tex_sampler, in.uv).rgb;
+    let n = select(n_geo, perturb_normal(n_geo, in.world_pos, in.uv, n_map, material.pbr_params.x), material.pbr_params.x > 0.001);
     let l = safe_normalize(-camera.light_dir_pad.xyz);
     let v = safe_normalize(camera.eye_edge.xyz - in.world_pos);
     let h = safe_normalize(l + v);
@@ -150,14 +175,22 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let ndoth = max(dot(n, h), 0.0);
     let hdotv = max(dot(h, v), 0.0);
 
-    // Derive perceptual roughness from MMD specularity exponent.
+    // Derive perceptual roughness & metalness from overrides or MMD material, modulated by PBR maps.
     let spec_pow = max(material.specular_power.w, 1.0);
-    let roughness = clamp(1.0 / (sqrt(spec_pow) + 1.0), 0.08, 0.96);
-    let metalness = clamp(
+    let auto_rough = clamp(1.0 / (sqrt(spec_pow) + 1.0), 0.08, 0.96);
+    let base_rough = select(auto_rough, material.pbr_params.z, material.pbr_params.z >= 0.0);
+    let r_map = textureSample(roughness_tex, tex_sampler, in.uv).g;
+    let roughness = clamp(base_rough * r_map, 0.04, 1.0);
+    let auto_metal = clamp(
         (material.specular_power.x + material.specular_power.y + material.specular_power.z) * 0.12,
         0.0,
         0.85,
     );
+    let base_metal = select(auto_metal, material.pbr_params.w, material.pbr_params.w >= 0.0);
+    let m_map = textureSample(metallic_tex, tex_sampler, in.uv).b;
+    let metalness = clamp(base_metal * m_map, 0.0, 1.0);
+    let ao_val = textureSample(ao_tex, tex_sampler, in.uv).r;
+    let emissive = textureSample(emissive_tex, tex_sampler, in.uv).rgb * material.pbr_params.y;
 
     var albedo = clamp(tex_color.rgb * material.diffuse.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 
@@ -208,7 +241,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let softbox = pow(max(dot(n, safe_normalize(vec3<f32>(0.22, 0.90, -0.36))), 0.0), 4.0) * vec3<f32>(0.24, 0.26, 0.30);
     let ibl_ambient = mix(raycast.ground_color.rgb * 1.05, raycast.sky_color.rgb * 1.12, hemi_t) + softbox;
-    let ambient = albedo * (ibl_ambient * 0.58 + material.ambient_env.rgb * 0.24);
+    let ambient = albedo * (ibl_ambient * 0.58 + material.ambient_env.rgb * 0.24) * ao_val;
 
     // Light-gated view-dependent Fresnel rim reflection.
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * shadow_vis;
@@ -217,7 +250,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let rim = rim_tint * rim_term * raycast.params.z * 1.15;
 
     // Output linear HDR (bloom + ACES filmic tonemapping run in bloom_post.wgsl).
-    let hdr = max((diffuse_direct + specular_direct + sss + ambient + rim + sphere_add) * raycast.params.w, vec3<f32>(0.0));
+    let hdr = max((diffuse_direct + specular_direct + sss + ambient + rim + sphere_add + emissive) * raycast.params.w, vec3<f32>(0.0));
     return vec4<f32>(hdr, alpha);
 }
 
