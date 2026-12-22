@@ -751,6 +751,39 @@ impl ApplicationHandler for App {
                     Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => {}
                 }
 
+                if self.lookdev.pending_toggle_play {
+                    self.lookdev.pending_toggle_play = false;
+                    self.playing = !self.playing;
+                    self.last_tick = Some(Instant::now());
+                    self.update_window_title();
+                }
+                if self.lookdev.pending_toggle_physics {
+                    self.lookdev.pending_toggle_physics = false;
+                    self.physics_enabled = !self.physics_enabled;
+                    if self.physics_enabled {
+                        for actor in &mut self.actors {
+                            if let Some(sess) = &mut actor.physics_session {
+                                sess.reset_to_pose(&actor.skeleton_state);
+                            }
+                        }
+                    } else {
+                        self.evaluate_and_step(0.0);
+                    }
+                    self.update_window_title();
+                }
+                if self.lookdev.pending_toggle_camera {
+                    self.lookdev.pending_toggle_camera = false;
+                    if !self.camera_track.is_empty() {
+                        self.use_vmd_camera = !self.use_vmd_camera;
+                        if !self.use_vmd_camera {
+                            let aspect = self.camera.aspect;
+                            self.camera = self.default_camera;
+                            self.camera.aspect = aspect;
+                        }
+                        self.update_window_title();
+                    }
+                }
+
                 if self.playing
                     || (self.physics_enabled
                         && self.actors.iter().any(|a| a.physics_session.is_some()))

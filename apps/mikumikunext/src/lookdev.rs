@@ -32,6 +32,9 @@ pub struct LookDevPanel {
     pub scene_path: PathBuf,
     pub mmnmat_path: PathBuf,
     pub pending_shader: Option<String>,
+    pub pending_toggle_play: bool,
+    pub pending_toggle_physics: bool,
+    pub pending_toggle_camera: bool,
     pub mat_dirty: bool,
 }
 
@@ -46,6 +49,9 @@ impl LookDevPanel {
             scene_path,
             mmnmat_path,
             pending_shader: None,
+            pending_toggle_play: false,
+            pending_toggle_physics: false,
+            pending_toggle_camera: false,
             mat_dirty: false,
         }
     }
@@ -71,17 +77,19 @@ impl LookDevPanel {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("MikuMikuNEXT").strong());
                     ui.separator();
+                    if ui.small_button("Play/Pause").clicked() {
+                        self.pending_toggle_play = true;
+                    }
+                    if ui.small_button("Physics").clicked() {
+                        self.pending_toggle_physics = true;
+                    }
+                    if ui.small_button("Camera").clicked() {
+                        self.pending_toggle_camera = true;
+                    }
+                    ui.separator();
                     ui.label(
                         egui::RichText::new(format!("Shader: {current_shader}"))
                             .color(egui::Color32::from_rgb(130, 195, 255)),
-                    );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(
-                            "Space: Play/Pause  •  P: Physics  •  C: Camera  •  F2: Panel",
-                        )
-                        .small()
-                        .color(egui::Color32::from_rgb(165, 175, 195)),
                     );
                 });
             });

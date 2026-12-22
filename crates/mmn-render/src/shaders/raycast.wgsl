@@ -254,7 +254,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let softbox_side = pow(max(dot(refl, safe_normalize(vec3<f32>(-0.78, 0.34, -0.52))), 0.0), 10.0) * vec3<f32>(0.36, 0.26, 0.20);
     let ibl_spec = (softbox_top + softbox_side) * (1.0 - roughness * 0.72) * f * (0.4 + 0.6 * ao_val);
     let ibl_ambient = mix(raycast.ground_color.rgb * 0.85, raycast.sky_color.rgb * 1.18, hemi_t);
-    let ambient = albedo * (ibl_ambient * 0.50 + material.ambient_env.rgb * 0.20) * ao_val + ibl_spec;
+    // Analytic ground-contact ambient occlusion (cheap SSAO-like darkening near floor & overhangs).
+    let contact_ao = mix(0.68, 1.0, smoothstep(0.0, 2.5, max(in.world_pos.y, 0.0)));
+    let cavity_ao = mix(0.84, 1.0, hemi_t);
+    let final_ao = ao_val * contact_ao * cavity_ao;
+    let ambient = albedo * (ibl_ambient * 0.50 + material.ambient_env.rgb * 0.20) * final_ao + ibl_spec;
 
     // Light-gated view-dependent Fresnel rim reflection.
     let rim_gate = smoothstep(-0.15, 0.55, ndotl_raw) * shadow_vis;
