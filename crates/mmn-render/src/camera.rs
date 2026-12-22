@@ -170,7 +170,9 @@ impl VmdCameraTrack {
             target: Vec3::new(tx, ty, tz),
             distance: dist.abs().max(0.5),
             yaw: ry,
-            pitch: rx.clamp(-1.55, 1.55),
+            // MMD VMD camera pitch (`rx`) uses opposite sign to OrbitCamera's elevation angle:
+            // negative `rx` raises the eye above target (looking down), positive `rx` lowers it.
+            pitch: (-rx).clamp(-1.55, 1.55),
             roll: rz,
             fov_y_radians: fov_deg.clamp(10.0, 120.0).to_radians(),
             aspect: aspect.max(0.01),
@@ -222,6 +224,37 @@ mod tests {
             (after.target.x - 100.0).abs() < 1e-4,
             "after x={}",
             after.target.x
+        );
+    }
+
+    #[test]
+    fn vmd_camera_pitch_sign_matches_mmd_convention() {
+        let mut down_key = cam_key(0, 0.0, -40.0, 30);
+        down_key.rotation = [-0.5, 0.0, 0.0]; // MMD: negative rx looks down from above
+        let down_cam = VmdCameraTrack::from_frames(vec![down_key]).sample(
+            0.0,
+            16.0 / 9.0,
+            OrbitCamera::default(),
+        );
+        assert!(
+            down_cam.eye_position().y > down_cam.target.y,
+            "negative rx should place eye above target, got eye.y={} target.y={}",
+            down_cam.eye_position().y,
+            down_cam.target.y
+        );
+
+        let mut up_key = cam_key(0, 0.0, -40.0, 30);
+        up_key.rotation = [0.5, 0.0, 0.0]; // MMD: positive rx looks up from below
+        let up_cam = VmdCameraTrack::from_frames(vec![up_key]).sample(
+            0.0,
+            16.0 / 9.0,
+            OrbitCamera::default(),
+        );
+        assert!(
+            up_cam.eye_position().y < up_cam.target.y,
+            "positive rx should place eye below target, got eye.y={} target.y={}",
+            up_cam.eye_position().y,
+            up_cam.target.y
         );
     }
 }
