@@ -91,7 +91,7 @@ struct MmnBulletWorld {
         );
         world->setGravity(btVector3(0.0f, gravity_y, 0.0f));
         btContactSolverInfo &info = world->getSolverInfo();
-        info.m_numIterations = 10;
+        info.m_numIterations = 20;
         info.m_splitImpulse = true;
 
         floor_shape = std::make_unique<btStaticPlaneShape>(btVector3(0.0f, 1.0f, 0.0f), 0.0f);
