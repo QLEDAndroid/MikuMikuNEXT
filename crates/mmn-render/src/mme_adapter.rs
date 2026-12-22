@@ -159,10 +159,7 @@ impl EmdDocument {
 
     /// Resolves visibility for material subset `index`, falling back to `Obj.show`.
     pub fn visible_for_subset(&self, index: usize) -> Option<bool> {
-        self.subset_visibility
-            .get(&index)
-            .copied()
-            .or(self.visible)
+        self.subset_visibility.get(&index).copied().or(self.visible)
     }
 }
 
