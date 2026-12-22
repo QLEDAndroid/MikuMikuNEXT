@@ -1007,9 +1007,14 @@ fn check_frame_integrity(
     accum: &mut IntegrityAccum,
 ) {
     let height = rest_height.max(1.0);
+    let root_idx = bone_names
+        .iter()
+        .position(|n| matches!(n.as_str(), "センター" | "center" | "Center" | "グルーブ" | "groove"))
+        .unwrap_or(0);
     let root_pos = state
         .world_matrices
-        .first()
+        .get(root_idx)
+        .or_else(|| state.world_matrices.first())
         .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
     let mut frame_exploded = false;
     for (i, wm) in state.world_matrices.iter().enumerate() {

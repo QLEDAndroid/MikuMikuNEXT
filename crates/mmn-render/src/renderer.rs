@@ -1185,10 +1185,10 @@ impl MmdRenderer {
                 double_sided: mat.double_sided,
                 draw_edge: mat.draw_edge,
                 // Match legacy MMD DX9 semantics: only truly translucent materials
-                // (`diffuse.a < 0.999`) disable depth writes; opaque-material RGBA
-                // atlases (e.g. skin/eye/hair sharing a sheet with blush/tears) write
-                // depth in draw order so parked overlays behind the face stay occluded.
-                is_transparent: mat.diffuse[3] < 0.999,
+                // (`diffuse.a < 0.98`) disable depth writes. Many PMX models (e.g. PDAFT
+                // Luka) export skin/eye/hair/hairback at `alpha = 0.99`; treating 0.99
+                // as translucent disables depth writes and lets hairback draw over the face.
+                is_transparent: mat.diffuse[3] < 0.98,
                 hidden: mat.diffuse[3] <= 0.001,
                 index_offset: clamped_offset,
                 index_count: clamped_count,

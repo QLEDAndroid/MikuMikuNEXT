@@ -70,10 +70,10 @@ pub struct RenderMaterial {
 }
 
 impl RenderMaterial {
-    /// Returns true if this material requires the transparent pass (`diffuse.a < 0.999`
+    /// Returns true if this material requires the transparent pass (`diffuse.a < 0.98`
     /// or its diffuse texture contains non-opaque alpha pixels).
     pub fn is_transparent(&self, texture_has_alpha: bool) -> bool {
-        self.diffuse[3] < 0.999 || texture_has_alpha
+        self.diffuse[3] < 0.98 || texture_has_alpha
     }
 
     pub fn to_uniform(&self) -> MaterialUniform {
