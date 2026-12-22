@@ -1323,8 +1323,11 @@ impl MmdRenderer {
 
         let is_raycast = self.shader_mode == ShaderMode::Raycast && hdr_targets.is_some();
         if is_raycast {
-            let shadow_center =
-                Vec3::new(camera.target.x, camera.target.y.clamp(8.0, 14.0), camera.target.z);
+            let shadow_center = Vec3::new(
+                camera.target.x,
+                camera.target.y.clamp(8.0, 14.0),
+                camera.target.z,
+            );
             let half_xz = 14.0;
             let half_y = 14.0;
             let light_pos = shadow_center - light_dir * 30.0;
