@@ -485,10 +485,11 @@ impl BulletPhysicsRig {
         }
     }
 
-    /// Steps Bullet3 with fixed `1/120s` substeps, clamped to prevent catch-up spirals.
+    /// Steps Bullet3 with fixed `1/60s` substeps (exact 1:1 real time at both 30fps and 60fps
+    /// with `max_sub_steps = 2`, preventing half-time thigh-through-skirt tunneling).
     pub fn step(&mut self, dt_seconds: f32) {
         let clamped_dt = dt_seconds.clamp(0.0, 1.0 / 30.0);
-        unsafe { mmn_bullet_world_step(self.world.as_ptr(), clamped_dt, 2, 1.0 / 120.0) };
+        unsafe { mmn_bullet_world_step(self.world.as_ptr(), clamped_dt, 2, 1.0 / 60.0) };
     }
 
     pub fn locked_joint_max_stretch_detail(&self) -> (f32, Option<usize>) {
